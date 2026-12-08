@@ -64,7 +64,8 @@ def ack():
 
 def run(payload):
     bot = Bot.from_env()
-    chat_id = payload["chat_id"]
+    # Telethon reads a string chat id as a phone number; it must be an integer.
+    chat_id = int(payload["chat_id"])
     reply_to = payload.get("message_id")
     title = (payload.get("file_name") or "تسجيل صوتي").rsplit(".", 1)[0][:60]
     workdir = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "job")
