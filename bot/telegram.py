@@ -12,6 +12,7 @@ import os
 import shutil
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 
 
 class Bot:
@@ -69,8 +70,7 @@ class Bot:
             return
         if self.mtproto:
             from telethon.tl.types import DocumentAttributeAudio
-            with self._client() as client:
-                client.start(bot_token=self.token)
+            with self.connected() as client:
                 client.send_file(
                     chat_id,
                     path,
@@ -114,8 +114,7 @@ class Bot:
             return None
         if self.mtproto:
             from telethon import utils
-            with self._client() as client:
-                client.start(bot_token=self.token)
+            with self.connected() as client:
                 media = utils.resolve_bot_file_id(file_id)
                 return client.download_media(media, file=os.path.join(dest_dir, "input"))
         info = self._http(f"getFile?file_id={urllib.parse.quote(file_id)}")
@@ -127,6 +126,17 @@ class Bot:
             shutil.copyfileobj(r, f)
         return dest
 
-    def _client(self):
+    @contextmanager
+    def connected(self):
+        """A signed-in Telethon client. Sign in explicitly: entering the client
+        without a token makes Telethon prompt for a phone number and hang."""
         from telethon import TelegramClient
-        return TelegramClient("bot-session", int(self.api_id), self.api_hash)
+        client = TelegramClient("bot-session", int(self.api_id), self.api_hash)
+        client.start(bot_token=self.token)
+        try:
+            yield client
+        finally:
+            try:
+                client.disconnect()
+            except Exception:
+                pass
