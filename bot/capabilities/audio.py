@@ -86,7 +86,7 @@ def run(payload):
         if not info["audio"]:
             bot.send_text(chat_id, MSG_NO_AUDIO, reply_to)
             return 0
-        out = os.path.join(workdir, "out.ogg")
+        out = os.path.join(workdir, "out." + _audio_ext())
         duration = _to_audio(src, out, info["duration"])
         print("audio:", os.path.getsize(out), "bytes,", int(duration), "s", flush=True)
         bot.send_audio(chat_id, out, title, duration, reply_to)
@@ -133,12 +133,23 @@ def _info(path):
     return {"media": "Input #0" in err, "audio": "Audio:" in err, "duration": duration}
 
 
+def _has_encoder(name):
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True)
+    return name in out.stdout
+
+
+def _audio_ext():
+    """Opus in Ogg when the build has it, otherwise AAC in M4A."""
+    return "ogg" if _has_encoder("libopus") else "m4a"
+
+
 def _to_audio(src, dst, duration):
-    """Speech-friendly mono Opus, sized to stay under Telegram's 50 MB upload."""
+    """Speech-friendly mono audio, sized to stay under Telegram's 50 MB upload."""
     bitrate = "24k" if duration <= 3 * 3600 else ("16k" if duration <= 5 * 3600 else "12k")
-    subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn",
-         "-ac", "1", "-c:a", "libopus", "-b:a", bitrate, "-vbr", "off", "-application", "voip", dst],
-        check=True,
-    )
+    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-ac", "1"]
+    if dst.endswith(".ogg"):
+        args += ["-c:a", "libopus", "-b:a", bitrate, "-vbr", "off", "-application", "voip"]
+    else:
+        args += ["-c:a", "aac", "-b:a", "48k"]
+    subprocess.run(args + [dst], check=True)
     return duration
