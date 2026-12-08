@@ -1,5 +1,6 @@
 """video/audio file or direct link -> a single audio file, sent back."""
 import os
+import re
 import shutil
 import subprocess
 import urllib.request
@@ -16,6 +17,8 @@ HELP = [
 ]
 
 MSG_FAIL = "حصلت مشكلة وأنا بحوّل الفيديو ده. جرّب تبعته تاني، ولو كررت نفس المشكلة قولي."
+MSG_LINK_FAIL = ("مش قادر أحمّل من اللينك ده. المواقع زي يوتيوب بتمنع السيرفرات من التحميل. "
+                 "حمّل الفيديو على تليفونك وابعته هنا كملف، وأنا هحوّله على طول.")
 MSG_NO_AUDIO = "الفيديو ده مفيهوش صوت أصلاً، فمفيش حاجة أحوّلها."
 MSG_BIG = "الفيديو ده أكبر من اللي أقدر أستلمه. جرّب تبعت نسخة أصغر."
 MAX_BYTES = 2000 * 1024 * 1024
@@ -74,12 +77,17 @@ def run(payload):
                 bot.send_text(chat_id, MSG_BIG, reply_to)
                 return 0
             src = bot.download_file(payload["file_id"], workdir)
-        print("downloaded:", src, os.path.getsize(src) if src else 0, "bytes", flush=True)
-        if not _has_audio(src):
+        print("downloaded:", os.path.getsize(src) if src else 0, "bytes", flush=True)
+        info = _info(src)
+        if not info["media"]:
+            print("not a media file (a link that returned a web page?)", flush=True)
+            bot.send_text(chat_id, MSG_LINK_FAIL if payload.get("kind") == "url" else MSG_FAIL, reply_to)
+            return 1
+        if not info["audio"]:
             bot.send_text(chat_id, MSG_NO_AUDIO, reply_to)
             return 0
         out = os.path.join(workdir, "out.ogg")
-        duration = _to_audio(src, out)
+        duration = _to_audio(src, out, info["duration"])
         print("audio:", os.path.getsize(out), "bytes,", int(duration), "s", flush=True)
         bot.send_audio(chat_id, out, title, duration, reply_to)
         print("sent", flush=True)
@@ -114,25 +122,19 @@ def _download_url(url, workdir):
     return dest
 
 
-def _probe(args):
-    out = subprocess.run(["ffprobe", "-v", "error", *args], capture_output=True, text=True)
-    return out.stdout.strip()
+def _info(path):
+    """What ffmpeg itself says about the file. No ffprobe: only ffmpeg is guaranteed."""
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-i", path], capture_output=True, text=True)
+    err = out.stderr
+    duration = 0.0
+    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", err)
+    if m:
+        duration = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    return {"media": "Input #0" in err, "audio": "Audio:" in err, "duration": duration}
 
 
-def _duration(path):
-    try:
-        return float(_probe(["-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path]))
-    except ValueError:
-        return 0.0
-
-
-def _has_audio(path):
-    return bool(_probe(["-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", path]))
-
-
-def _to_audio(src, dst):
+def _to_audio(src, dst, duration):
     """Speech-friendly mono Opus, sized to stay under Telegram's 50 MB upload."""
-    duration = _duration(src)
     bitrate = "24k" if duration <= 3 * 3600 else ("16k" if duration <= 5 * 3600 else "12k")
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn",
