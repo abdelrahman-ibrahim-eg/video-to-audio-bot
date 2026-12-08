@@ -107,21 +107,37 @@ class Bot:
         if not res.get("ok"):
             raise RuntimeError(f"sendAudio: {res}")
 
-    def download_file(self, file_id, dest_dir):
-        """Fetch a file the user sent to the bot. Returns a local path."""
+    def download_file(self, file_id, dest_dir, chat_id=None, message_id=None):
+        """Fetch a file the user sent to the bot. Returns a local path.
+
+        The message itself is the reliable route: a bot file id does not always
+        resolve to media, but the message the bot received can be downloaded
+        directly. The file id stays as a fallback for older callers.
+        """
         if self.dry:
-            print(f"[dry] would download {file_id} into {dest_dir}", flush=True)
+            print(f"[dry] would download into {dest_dir}", flush=True)
             return None
         if self.mtproto:
             from telethon import utils
             with self.connected() as client:
-                media = utils.resolve_bot_file_id(file_id)
-                print("mtproto media:", type(media).__name__, flush=True)
-                try:
-                    path = client.download_media(media, file=os.path.join(dest_dir, "input"))
-                except Exception as e:
-                    print("mtproto download raised:", type(e).__name__, str(e)[:200], flush=True)
-                    raise
+                media = None
+                if chat_id and message_id:
+                    try:
+                        msg = client.get_messages(int(chat_id), ids=int(message_id))
+                        if getattr(msg, "media", None):
+                            media = msg
+                            print("mtproto: downloading the message itself", flush=True)
+                        else:
+                            print("mtproto: message has no media", flush=True)
+                    except Exception as e:
+                        print("mtproto: get_messages failed", type(e).__name__, str(e)[:160], flush=True)
+                if media is None and file_id:
+                    resolved = utils.resolve_bot_file_id(file_id)
+                    print("mtproto media:", type(resolved).__name__ if resolved else None, flush=True)
+                    media = resolved
+                if media is None:
+                    raise RuntimeError("MTProto could not resolve the media")
+                path = client.download_media(media, file=os.path.join(dest_dir, "input"))
                 print("mtproto download returned:", "a path" if path else "None", flush=True)
                 if not path:
                     raise RuntimeError("MTProto download produced no file")
