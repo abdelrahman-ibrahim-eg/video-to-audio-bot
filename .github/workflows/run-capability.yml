@@ -40,7 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet --upgrade pip
-          python -m pip install --quiet telethon yt-dlp imageio-ffmpeg
+          python -m pip install --quiet telethon yt-dlp imageio-ffmpeg reportlab arabic-reshaper python-bidi
           python - <<'PY'
           import imageio_ffmpeg, os, shutil, subprocess, sys
           try:
@@ -74,3 +74,11 @@ jobs:
         run: |
           set -e
           python -m bot.entry
+
+      - name: Keep the artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: out
+          path: out/
+          if-no-files-found: ignore
