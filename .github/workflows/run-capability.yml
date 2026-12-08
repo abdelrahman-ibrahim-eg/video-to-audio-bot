@@ -32,10 +32,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      # ffmpeg ships in the ubuntu-latest image, so there is nothing to apt-get:
+      # that step was the slowest part of every job and it once hung for minutes.
       - name: Install tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -version | head -1
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet telethon yt-dlp
 
