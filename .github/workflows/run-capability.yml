@@ -1,12 +1,11 @@
 name: run-capability
 
 on:
-  # A webhook front door can dispatch one job per message.
+  # A webhook front door dispatches one job per message. There is no schedule:
+  # with the webhook set Telegram refuses getUpdates, so a sweep could only
+  # spend a job slot and cancel real work.
   repository_dispatch:
     types: [run_capability]
-  # Without a webhook the job polls Telegram for a few minutes on a schedule.
-  schedule:
-    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       payload:
@@ -20,6 +19,9 @@ on:
 concurrency:
   group: capabilities
   cancel-in-progress: false
+  # One pending run only (the default) means a third message cancels the second.
+  # He sends one video and waits for it; nothing may be dropped.
+  queue: max
 
 jobs:
   run:
@@ -78,6 +80,27 @@ jobs:
           set -e
           python -m bot.entry
 
+      # A run that dies must not leave him with a promise and no answer.
+      - name: Say so when the run fails
+        if: failure()
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          OWNER_CHAT_ID: ${{ secrets.OWNER_CHAT_ID }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          token, chat = os.environ["BOT_TOKEN"], os.environ["OWNER_CHAT_ID"]
+          text = "حصلت مشكلة عندي وأنا بشتغل على الفيديو ده، ومقدرتش أكمّل. جرّب تبعته تاني، ولو كررت نفس المشكلة قوللي."
+          body = json.dumps({"chat_id": chat, "text": text}).encode()
+          req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=body,
+                                       headers={"Content-Type": "application/json"})
+          try:
+              urllib.request.urlopen(req, timeout=30)
+              print("failure notice sent")
+          except Exception as e:
+              print("could not send the failure notice:", type(e).__name__)
+          PY
+
       - name: Keep the artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -85,3 +108,4 @@ jobs:
           name: out
           path: out/
           if-no-files-found: ignore
+          retention-days: 1
