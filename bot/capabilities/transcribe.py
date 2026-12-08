@@ -87,16 +87,9 @@ def _transcribe(clip, cf, acc):
         return json.loads(r.read()).get("result") or {}
 
 
-def run(payload):
-    cf = payload.get("cf_token") or ""
-    acc = payload.get("cf_account") or ""
-    limit = float(payload.get("minutes") or 0) * 60  # probe runs stop early
-    bot = Bot.from_env()
-    work = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "tr")
-    os.makedirs(work, exist_ok=True)
-
-    src = bot.download_file("", work, chat_id=int(payload["chat_id"]), message_id=int(payload["message_id"]))
-    print("downloaded", os.path.getsize(src), "bytes", flush=True)
+def lecture(src, work, cf, acc, limit=0):
+    """Whole recording -> segments with absolute timestamps, plus the numbers
+    worth knowing about the run. This is the one artifact every later step reads."""
     total = _duration(src)
     print("duration", round(total, 1), "s", flush=True)
 
@@ -118,7 +111,7 @@ def run(payload):
             res = _transcribe(clip, cf, acc)
         except urllib.error.HTTPError as e:
             print("window", i, "http", e.code, e.read()[:200].decode("utf-8", "replace"), flush=True)
-            return 1
+            raise
         info = res.get("transcription_info") or {}
         langs.append(info.get("language"))
         neurons += (res.get("usage") or {}).get("neurons") or 0
@@ -140,21 +133,42 @@ def run(payload):
         print("window", i, "at", stamp(start), "kept", got, "of", len(res.get("segments") or []), flush=True)
 
     segments.sort(key=lambda s: s["start"])
-    print("segments", len(segments), "neurons", round(neurons, 1), "lang", max(set(langs), key=langs.count),
+    language = max(set(langs), key=langs.count) if langs else "ar"
+    print("segments", len(segments), "neurons", round(neurons, 1), "lang", language,
           "stray-script segments cleaned", stray, flush=True)
+    return {"language": language, "duration": round(total, 1), "window": WINDOW, "overlap": OVERLAP,
+            "windows": len(starts), "neurons": round(neurons, 1), "stray": stray, "segments": segments}
 
-    out = os.path.join(os.environ.get("GITHUB_WORKSPACE", work), "out")
-    os.makedirs(out, exist_ok=True)
-    with open(os.path.join(out, "transcript.json"), "w", encoding="utf-8") as f:
-        json.dump({"language": max(set(langs), key=langs.count), "duration": round(total, 1),
-                   "window": WINDOW, "overlap": OVERLAP, "windows": len(starts),
-                   "neurons": round(neurons, 1), "segments": segments}, f, ensure_ascii=False, indent=1)
-    with open(os.path.join(out, "transcript.md"), "w", encoding="utf-8") as f:
-        f.write(f"# Transcript ({stamp(total)})\n\n")
+
+def write_outputs(data, out_dir, work, title="تفريغ المحاضرة"):
+    """One transcript, three views of it: json for the next step, markdown for
+    reading, pdf for him. Nothing here re-reads the audio."""
+    os.makedirs(out_dir, exist_ok=True)
+    segments = data["segments"]
+    with open(os.path.join(out_dir, "transcript.json"), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    with open(os.path.join(out_dir, "transcript.md"), "w", encoding="utf-8") as f:
+        f.write(f"# Transcript ({stamp(data['duration'])})\n\n")
         for seg in segments:
             f.write(f"[{stamp(seg['start'])}] {seg['text']}\n")
+    pdf_path = os.path.join(out_dir, "transcript.pdf")
+    note = f"مدة المحاضرة {stamp(data['duration'])} — {len(segments)} مقطع"
+    build_pdf(segments, pdf_path, work, title, note)
+    print("pdf bytes", os.path.getsize(pdf_path), flush=True)
+    return {"json": os.path.join(out_dir, "transcript.json"),
+            "md": os.path.join(out_dir, "transcript.md"), "pdf": pdf_path}
 
-    note = f"مدة المحاضرة {stamp(total)} — {len(segments)} مقطع"
-    build_pdf(segments, os.path.join(out, "transcript.pdf"), work, "تفريغ المحاضرة", note)
-    print("pdf bytes", os.path.getsize(os.path.join(out, "transcript.pdf")), flush=True)
+
+def run(payload):
+    cf = payload.get("cf_token") or os.environ.get("CF_API_TOKEN", "")
+    acc = payload.get("cf_account") or os.environ.get("CF_ACCOUNT_ID", "")
+    limit = float(payload.get("minutes") or 0) * 60  # probe runs stop early
+    bot = Bot.from_env()
+    work = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "tr")
+    os.makedirs(work, exist_ok=True)
+
+    src = bot.download_file("", work, chat_id=int(payload["chat_id"]), message_id=int(payload["message_id"]))
+    print("downloaded", os.path.getsize(src), "bytes", flush=True)
+    data = lecture(src, work, cf, acc, limit)
+    write_outputs(data, os.path.join(os.environ.get("GITHUB_WORKSPACE", work), "out"), work)
     return 0
