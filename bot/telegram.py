@@ -130,7 +130,7 @@ class Bot:
     def connected(self):
         """A signed-in Telethon client. Sign in explicitly: entering the client
         without a token makes Telethon prompt for a phone number and hang."""
-        from telethon import TelegramClient
+        from telethon.sync import TelegramClient  # sync wrappers; without this every call returns a coroutine
         client = TelegramClient("bot-session", int(self.api_id), self.api_hash)
         client.start(bot_token=self.token)
         try:
