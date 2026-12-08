@@ -1,0 +1,44 @@
+name: run-capability
+
+on:
+  repository_dispatch:
+    types: [run_capability]
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: 'JSON payload sent by the Worker'
+        required: true
+
+concurrency:
+  group: capabilities
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python -m pip install --quiet --upgrade pip
+          python -m pip install --quiet telethon yt-dlp
+
+      - name: Run capability
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          PAYLOAD: ${{ toJson(github.event.client_payload) }}
+        run: |
+          if [ "$PAYLOAD" = "{}" ] || [ -z "$PAYLOAD" ]; then
+            export PAYLOAD="${{ inputs.payload }}"
+          fi
+          python -m bot.runner
