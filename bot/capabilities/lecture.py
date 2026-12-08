@@ -6,9 +6,11 @@ recording. The transcript is also written to out/transcript.json, which is what
 the summary and the spoken version will read, so the lecture is only ever
 transcribed once.
 """
+import json
 import os
 import shutil
 import urllib.error
+import urllib.request
 
 from bot.arabic_pdf import stamp
 from bot.capabilities import transcribe
@@ -25,8 +27,44 @@ HELP = [
 ACK = "استلمت المحاضرة. هبعتلك الصوت الأول، وبعدين ملف التفريغ لما يخلص."
 MSG_ASR_FAIL = ("الصوت اتبعتلك تمام، بس التفريغ وقع في النص. جرّب تبعت المحاضرة تاني، "
                 "ولو حصل نفس الحاجة قوللي.")
+NEURONS_PER_DAY = 10000
+NEURONS_PER_MINUTE = 47  # measured: a 22-window lecture cost 4088 neurons
+MSG_QUOTA_OK = ("فاضل من حصة التفريغ المجانية بتاعت النهاردة حوالي {pct}%. "
+                "المحاضرة دي محتاجة حوالي {need}%، فبدأت أفرّغ.")
+MSG_QUOTA_SHORT = ("الصوت اتبعتلك. التفريغ محتاج حوالي {need}% من حصة النهاردة، وفاضل {pct}% بس، "
+                   "فمش هينفع أفرّغها دلوقتي. الحصة بترجع بكرة، وابعتلي المحاضرة وأنا هفرّغها.")
+MSG_QUOTA_UNKNOWN = "مش قادر أتأكد من حصة التفريغ دلوقتي، فهبدأ أفرّغ على طول."
 MSG_ASR_QUOTA = ("الصوت اتبعتلك. التفريغ مش هيشتغل دلوقتي لأن حصة المجاني بتاعت النهاردة خلصت، "
                  "وبترجع بكرة. ابعتلي المحاضرة بكرة وأنا هفرّغها.")
+
+
+def _quota(cf, acc):
+    """How many of today's free neurons are left, straight from Cloudflare.
+
+    Returns None when the answer cannot be had: the bot then says it does not
+    know instead of promising room it may not have.
+    """
+    if not cf or not acc:
+        return None
+    # The free allocation resets on the UTC day, so ask for that day only.
+    from datetime import datetime, timezone
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    query = ("query { viewer { accounts(filter: {accountTag: \"%s\"}) { "
+             "aiInferenceAdaptiveGroups(limit: 50, filter: {date: \"%s\"}) { "
+             "sum { totalNeurons } } } } }" % (acc, day))
+    req = urllib.request.Request(
+        "https://api.cloudflare.com/client/v4/graphql",
+        data=json.dumps({"query": query}).encode(),
+        headers={"Authorization": f"Bearer {cf}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read())
+        groups = data["data"]["viewer"]["accounts"][0]["aiInferenceAdaptiveGroups"]
+        used = sum((g.get("sum") or {}).get("totalNeurons") or 0 for g in groups)
+        return max(0.0, NEURONS_PER_DAY - used)
+    except Exception as e:
+        print("quota lookup failed:", type(e).__name__, str(e)[:120], flush=True)
+        return None
 
 
 def match(msg):
@@ -76,9 +114,21 @@ def run(payload):
         bot.send_audio(chat_id, out, title, duration, reply_to)
         print("audio sent", os.path.getsize(out), "bytes", int(duration), "s", flush=True)
 
+        cf, acc = os.environ.get("CF_API_TOKEN", ""), os.environ.get("CF_ACCOUNT_ID", "")
+        need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE))
+        remaining = _quota(cf, acc)
+        if remaining is None:
+            bot.send_text(chat_id, MSG_QUOTA_UNKNOWN, reply_to)
+        else:
+            pct, need_pct = int(100 * remaining / NEURONS_PER_DAY), int(100 * need / NEURONS_PER_DAY) + 1
+            print("quota left", round(remaining, 1), "need", need, flush=True)
+            if remaining < need * 1.05:
+                bot.send_text(chat_id, MSG_QUOTA_SHORT.format(pct=pct, need=need_pct), reply_to)
+                return 0
+            bot.send_text(chat_id, MSG_QUOTA_OK.format(pct=pct, need=need_pct), reply_to)
+
         try:
-            data = transcribe.lecture(src, work, os.environ.get("CF_API_TOKEN", ""),
-                                      os.environ.get("CF_ACCOUNT_ID", ""))
+            data = transcribe.lecture(src, work, cf, acc)
         except urllib.error.HTTPError as e:
             body = e.read()[:300].decode("utf-8", "replace")
             print("transcription failed:", e.code, body, flush=True)
