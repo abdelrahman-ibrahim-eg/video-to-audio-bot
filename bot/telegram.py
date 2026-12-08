@@ -107,6 +107,41 @@ class Bot:
         if not res.get("ok"):
             raise RuntimeError(f"sendAudio: {res}")
 
+    def send_document(self, chat_id, path, caption="", reply_to=None):
+        """Send a file as a document. The PDF is small, so the Bot API path is
+        enough even when MTProto is configured; keep one route that always works."""
+        if self.dry:
+            print(f"[dry] document -> {chat_id}: {path} {os.path.getsize(path)}B", flush=True)
+            return
+        boundary = "----botdoc"
+        parts = []
+
+        def field(k, v):
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+
+        field("chat_id", chat_id)
+        if reply_to:
+            field("reply_to_message_id", reply_to)
+        if caption:
+            field("caption", caption[:1000])
+        name = os.path.basename(path)
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
+            f"Content-Type: application/pdf\r\n\r\n".encode()
+        )
+        with open(path, "rb") as f:
+            parts.append(f.read())
+        parts.append(f"\r\n--{boundary}--\r\n".encode())
+        req = urllib.request.Request(
+            f"{self.api}/sendDocument",
+            data=b"".join(parts),
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        with urllib.request.urlopen(req, timeout=600) as r:
+            res = json.loads(r.read().decode())
+        if not res.get("ok"):
+            raise RuntimeError(f"sendDocument: {res}")
+
     def download_file(self, file_id, dest_dir, chat_id=None, message_id=None):
         """Fetch a file the user sent to the bot. Returns a local path.
 
