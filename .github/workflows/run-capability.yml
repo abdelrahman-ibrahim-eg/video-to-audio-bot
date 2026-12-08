@@ -32,18 +32,33 @@ jobs:
         with:
           python-version: '3.12'
 
-      # ffmpeg is NOT on this image's PATH (checked: the binary is absent, which
-      # made every conversion die on FileNotFoundError). Install it, and fail
-      # loudly here rather than later if it is still missing.
+      # ffmpeg is NOT on this image's PATH. apt-get proved unreliable (a job sat
+      # in this step for ten minutes doing nothing), so take the static build that
+      # ships with imageio-ffmpeg, and only fall back to apt if that is missing.
+      # The job fails loudly here rather than later if no working binary appears.
       - name: Install tools
         run: |
           set -euo pipefail
-          sudo apt-get update -qq -o Acquire::Retries=3
-          sudo apt-get install -y -qq ffmpeg
-          command -v ffmpeg
-          ffmpeg -version | head -1
           python -m pip install --quiet --upgrade pip
-          python -m pip install --quiet telethon yt-dlp
+          python -m pip install --quiet telethon yt-dlp imageio-ffmpeg
+          python - <<'PY'
+          import imageio_ffmpeg, os, shutil, subprocess, sys
+          try:
+              exe = imageio_ffmpeg.get_ffmpeg_exe()
+          except Exception as e:
+              print("imageio-ffmpeg unavailable:", repr(e)); sys.exit(0)
+          subprocess.run(["sudo", "cp", exe, "/usr/local/bin/ffmpeg"], check=True)
+          subprocess.run(["sudo", "chmod", "755", "/usr/local/bin/ffmpeg"], check=True)
+          print("installed", exe)
+          PY
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "no ffmpeg from the static build, trying apt with a hard timeout"
+            sudo timeout 240 apt-get update -qq || true
+            sudo DEBIAN_FRONTEND=noninteractive timeout 240 apt-get install -y -qq ffmpeg || true
+          fi
+          command -v ffmpeg
+          ffmpeg -hide_banner -version | head -1
+          echo "libopus encoders: $(ffmpeg -hide_banner -encoders 2>/dev/null | grep -c libopus)"
 
       - name: Owner gate self test
         run: python -m bot.selftest
