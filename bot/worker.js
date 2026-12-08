@@ -1,80 +1,17 @@
-// Cloudflare Worker: the bot's front door.
-//
-// Telegram posts every update here. The Worker checks the webhook secret, sends
-// an instant acknowledgement, and hands the real work to a GitHub Actions job
-// (the runner has ffmpeg, the Worker does not).
-//
-// Adding a new feature to the bot:
-//   1. add a capability object to CAPABILITIES below (id, help, match),
-//   2. add bot/capabilities/<id>.py in the repo,
-//   3. add "<id>" to JOBS in the workflow if it needs its own job name.
-// Nothing else here changes.
+/**
+ * The front door. Telegram posts an update here, this answers the owner at once
+ * and hands the work to a GitHub job, which does the converting and sends the
+ * result. A cron trigger dispatches the poll job every five minutes as a sweep
+ * for anything the webhook missed.
+ *
+ * No secret lives in this file: the bot token, the dispatch token, the owner id
+ * and the webhook secret all arrive as Worker secrets.
+ */
 
-const MAX_BYTES = 2000 * 1024 * 1024; // hard Telegram ceiling for a bot
-
-const audioCapability = {
-  id: "audio",
-  help: [
-    "ابعتلي فيديو وأنا هرجّعلك الصوت بس، جاهز تسمعه.",
-    "",
-    "• حوّل الفيديو من الجاليري وابعته هنا زي أي فيديو.",
-    "• أو ابعت لينك مباشر لملف فيديو.",
-    "",
-    "بشتغل على أي طول فيديو، بس كل ما يبقى أطول التحويل ياخد وقت أطول.",
-  ],
-  match(msg) {
-    const file = pickMedia(msg);
-    if (file) {
-      return {
-        job: {
-          kind: "file",
-          file_id: file.file_id,
-          file_size: file.file_size || 0,
-          file_name: file.file_name || msg.caption || "",
-          duration: file.duration || 0,
-        },
-      };
-    }
-    if (msg.text) {
-      const url = firstUrl(msg.text);
-      if (url) return { job: { kind: "url", url } };
-    }
-    return null;
-  },
-};
-
-const CAPABILITIES = [audioCapability];
-
-function pickMedia(msg) {
-  const candidates = [msg.video, msg.video_note, msg.animation, msg.audio, msg.document];
-  for (const f of candidates) {
-    if (!f || !f.file_id) continue;
-    if (msg.document && f.mime_type && !/^(video|audio)\//.test(f.mime_type)) continue;
-    return f;
-  }
-  return null;
-}
-
-function firstUrl(text) {
-  const m = text.match(/https?:\/\/\S+/i);
-  return m ? m[0] : null;
-}
-
-function helpText() {
-  return CAPABILITIES.flatMap((c) => c.help).join("\n");
-}
-
-async function tg(env, method, body) {
-  const r = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  return r.json().catch(() => ({}));
-}
+const ACK = "استلمت، بشتغل عليه دلوقتي. هستغرق شوية على حسب طول الفيديو.";
 
 async function dispatch(env, payload) {
-  const r = await fetch(`https://api.github.com/repos/${env.GH_REPO}/dispatches`, {
+  const res = await fetch(`https://api.github.com/repos/${env.REPO}/dispatches`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.GH_TOKEN}`,
@@ -84,56 +21,63 @@ async function dispatch(env, payload) {
     },
     body: JSON.stringify({ event_type: "run_capability", client_payload: payload }),
   });
-  if (!r.ok) throw new Error(`dispatch ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  return res.status;
 }
 
-async function handle(update, env) {
-  const msg = update.message || update.channel_post || update.edited_message;
-  if (!msg || !msg.chat) return;
-  const chatId = msg.chat.id;
-  const reply = (text) => tg(env, "sendMessage", { chat_id: chatId, text, reply_to_message_id: msg.message_id });
-
-  if (msg.text && msg.text.trim().startsWith("/")) return reply(helpText());
-
-  for (const cap of CAPABILITIES) {
-    const hit = cap.match(msg);
-    if (!hit) continue;
-
-    if (hit.job.kind === "file" && hit.job.file_size > MAX_BYTES) {
-      return reply("الفيديو ده أكبر من ٢ جيجا، وده أكبر حجم تليجرام بيسمح بيه. لو تقدر تجيبه بجودة أقل أو مقسّم جزئين، هرجّعلك صوت كل جزء.");
-    }
-
-    await reply("استلمت الفيديو، بحوّله دلوقتي. هستغرق شوية على حسب طوله.");
-    try {
-      await dispatch(env, { ...hit.job, capability: cap.id, chat_id: chatId, message_id: msg.message_id });
-    } catch (e) {
-      console.log("dispatch failed:", String(e));
-      await reply("حصلت مشكلة عندي وأنا بستلم الفيديو. جرّب تبعته تاني بعد شوية.");
-    }
-    return;
-  }
-
-  return reply(helpText());
+async function say(env, chatId, text, replyTo) {
+  const body = { chat_id: chatId, text };
+  if (replyTo) body.reply_parameters = { message_id: replyTo, allow_sending_without_reply: true };
+  const res = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return res.status;
 }
 
 export default {
   async fetch(request, env) {
-    if (request.method !== "POST") return new Response("ok");
-    const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-    if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
+    const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/health") return new Response("ok");
+
+    if (request.method !== "POST" || url.pathname !== "/telegram") {
+      return new Response("not found", { status: 404 });
+    }
+    if (!env.TG_SECRET || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.TG_SECRET) {
       return new Response("forbidden", { status: 403 });
     }
+
     let update;
     try {
       update = await request.json();
     } catch {
-      return new Response("ok");
+      return new Response("bad json", { status: 400 });
     }
-    try {
-      await handle(update, env);
-    } catch (e) {
-      console.log("handle error:", String(e));
+
+    const msg = update.message || update.channel_post || update.edited_message;
+    const chatId = msg && msg.chat && msg.chat.id;
+    // Anyone who is not the owner gets a plain 200 and nothing else: no reply,
+    // no dispatch, no sign that the bot is live.
+    if (!chatId || String(chatId) !== String(env.OWNER_CHAT_ID)) return new Response("ok");
+
+    const text = (msg.text || "").trim();
+    const isMedia = !!(msg.video || msg.video_note || msg.animation || msg.audio || msg.document);
+    if (isMedia || (text && !text.startsWith("/"))) {
+      await say(env, chatId, ACK, msg.message_id);
     }
-    return new Response("ok");
+
+    const status = await dispatch(env, {
+      chat_id: String(chatId),
+      capability: "handle_update",
+      update,
+      ack: false,
+    });
+    return new Response(`dispatched ${status}`);
+  },
+
+  async scheduled(event, env, ctx) {
+    // Empty payload puts the job into poll mode, so a missed webhook still gets
+    // picked up within five minutes.
+    ctx.waitUntil(dispatch(env, {}));
   },
 };
