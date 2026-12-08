@@ -1,13 +1,21 @@
 name: run-capability
 
 on:
+  # A webhook front door can dispatch one job per message.
   repository_dispatch:
     types: [run_capability]
+  # Without a webhook the job polls Telegram for a few minutes on a schedule.
+  schedule:
+    - cron: '*/5 * * * *'
   workflow_dispatch:
     inputs:
       payload:
-        description: 'JSON payload sent by the Worker'
-        required: true
+        description: 'JSON payload (optional; empty means poll for updates)'
+        required: false
+      poll_seconds:
+        description: 'How long to poll when there is no payload'
+        required: false
+        default: '60'
 
 concurrency:
   group: capabilities
@@ -31,14 +39,21 @@ jobs:
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet telethon yt-dlp
 
-      - name: Run capability
+      - name: Run
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
-          PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          DISPATCH: ${{ toJson(github.event.client_payload) }}
+          MANUAL: ${{ inputs.payload }}
+          MANUAL_POLL: ${{ inputs.poll_seconds }}
         run: |
-          if [ "$PAYLOAD" = "{}" ] || [ -z "$PAYLOAD" ]; then
-            export PAYLOAD="${{ inputs.payload }}"
+          set -e
+          payload="${MANUAL:-$DISPATCH}"
+          if [ -n "$payload" ] && [ "$payload" != "{}" ] && [ "$payload" != "null" ]; then
+            export PAYLOAD="$payload"
+            python -m bot.runner
+          else
+            export POLL_SECONDS="${MANUAL_POLL:-270}"
+            python -m bot.poll
           fi
-          python -m bot.runner
