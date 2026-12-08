@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       payload:
-        description: 'JSON payload (optional; empty means poll for updates)'
+        description: 'JSON payload for a manual test (empty means poll for updates)'
         required: false
       poll_seconds:
         description: 'How long to poll when there is no payload'
@@ -39,21 +39,17 @@ jobs:
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet telethon yt-dlp
 
+      - name: Owner gate self test
+        run: python -m bot.selftest
+
+      # The payload is read from GITHUB_EVENT_PATH inside the script. Never put
+      # it in this env block: the runner echoes step env into the public log.
       - name: Run
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
-          DISPATCH: ${{ toJson(github.event.client_payload) }}
-          MANUAL: ${{ inputs.payload }}
-          MANUAL_POLL: ${{ inputs.poll_seconds }}
+          OWNER_CHAT_ID: ${{ secrets.OWNER_CHAT_ID }}
         run: |
           set -e
-          payload="${MANUAL:-$DISPATCH}"
-          if [ -n "$payload" ] && [ "$payload" != "{}" ] && [ "$payload" != "null" ]; then
-            export PAYLOAD="$payload"
-            python -m bot.runner
-          else
-            export POLL_SECONDS="${MANUAL_POLL:-270}"
-            python -m bot.poll
-          fi
+          python -m bot.entry
