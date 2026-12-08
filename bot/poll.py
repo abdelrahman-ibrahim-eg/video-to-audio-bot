@@ -77,6 +77,20 @@ def main():
         print("no BOT_TOKEN", flush=True)
         return 2
     modules = [importlib.import_module(f"bot.capabilities.{name}") for name in CAPABILITIES]
+    # With a webhook set, Telegram refuses getUpdates and the front door does the
+    # work instead. Report what is pending and stop, so a scheduled sweep stays
+    # green and still tells us if deliveries are backing up.
+    try:
+        info = bot._http("getWebhookInfo")
+        hook = (info.get("result") or {}).get("url") or ""
+        if hook:
+            pending = (info.get("result") or {}).get("pending_update_count")
+            last = (info.get("result") or {}).get("last_error_message")
+            print(f"a webhook is set; polling is off. pending={pending} last_error={last}", flush=True)
+            return 0
+    except Exception as e:
+        print("could not read webhook info:", repr(e), flush=True)
+
     seconds = float(os.environ.get("POLL_SECONDS", "270"))
     deadline = time.time() + seconds
     offset = None
