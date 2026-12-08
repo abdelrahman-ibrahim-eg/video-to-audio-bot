@@ -116,7 +116,16 @@ class Bot:
             from telethon import utils
             with self.connected() as client:
                 media = utils.resolve_bot_file_id(file_id)
-                return client.download_media(media, file=os.path.join(dest_dir, "input"))
+                print("mtproto media:", type(media).__name__, flush=True)
+                try:
+                    path = client.download_media(media, file=os.path.join(dest_dir, "input"))
+                except Exception as e:
+                    print("mtproto download raised:", type(e).__name__, str(e)[:200], flush=True)
+                    raise
+                print("mtproto download returned:", "a path" if path else "None", flush=True)
+                if not path:
+                    raise RuntimeError("MTProto download produced no file")
+                return path
         info = self._http(f"getFile?file_id={urllib.parse.quote(file_id)}")
         if not info.get("ok"):
             raise RuntimeError(f"getFile refused: {info}")
