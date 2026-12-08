@@ -17,7 +17,7 @@ import time
 
 from bot.telegram import Bot
 
-CAPABILITIES = ["audio"]
+CAPABILITIES = ["lecture"]
 
 
 def owner_chat():
