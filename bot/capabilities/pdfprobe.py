@@ -48,49 +48,58 @@ def _stamp(seconds):
 
 
 def _pdf(res, out_path, work, title):
+    """Arabic page: reshape for joining, then bidi per finished line.
+
+    Ordering has to happen after the line is cut. Applying bidi to the whole
+    paragraph and letting the layout engine wrap it reverses the lines, which
+    reads as nonsense even though every letter is correct.
+    """
     from arabic_reshaper import reshape
     from bidi.algorithm import get_display
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-    from reportlab.lib.enums import TA_RIGHT, TA_CENTER
 
     regular, bold = _font(work)
     pdfmetrics.registerFont(TTFont("Amiri", regular))
     if bold:
         pdfmetrics.registerFont(TTFont("Amiri-Bold", bold))
+    family = "Amiri-Bold" if bold else "Amiri"
 
-    def rtl(text):
-        return get_display(reshape(text))
+    frame = A4[0] - 36 * mm
+    body = ParagraphStyle("body", fontName="Amiri", fontSize=13.5, leading=21, alignment=TA_RIGHT)
+    head = ParagraphStyle("head", fontName=family, fontSize=18, leading=26, alignment=TA_RIGHT)
+    stamp_style = ParagraphStyle("stamp", fontName="Amiri", fontSize=9, leading=12,
+                                 alignment=TA_RIGHT, textColor=colors.HexColor("#808080"))
 
-    body = ParagraphStyle("body", fontName="Amiri", fontSize=13, leading=21, alignment=TA_RIGHT)
-    head = ParagraphStyle("head", fontName="Amiri-Bold" if bold else "Amiri", fontSize=17,
-                          leading=24, alignment=TA_RIGHT, spaceAfter=6)
-    small = ParagraphStyle("small", fontName="Amiri", fontSize=10, leading=14, alignment=TA_CENTER)
+    def lines_for(text):
+        words, out, cur = text.split(), [], ""
+        for w in words:
+            trial = (cur + " " + w).strip()
+            if pdfmetrics.stringWidth(get_display(reshape(trial)), "Amiri", 13.5) <= frame or not cur:
+                cur = trial
+            else:
+                out.append(cur)
+                cur = w
+        if cur:
+            out.append(cur)
+        return [get_display(reshape(line)) for line in out]
 
     doc = SimpleDocTemplate(out_path, pagesize=A4, rightMargin=18 * mm, leftMargin=18 * mm,
                             topMargin=16 * mm, bottomMargin=16 * mm)
-    flow = [Paragraph(rtl(title), head), Spacer(1, 4 * mm)]
-
-    segments = res.get("segments") or []
-    block, block_start = [], None
-    for seg in segments:
-        text = (seg.get("text") or "").strip()
-        if not text:
-            continue
-        if block_start is None:
-            block_start = seg.get("start", 0)
-        block.append(text)
-        # a paragraph every few lines, so the page has structure
-        if len(block) >= 4 or seg is segments[-1]:
-            stamp = _stamp(block_start + START)
-            flow.append(Paragraph(rtl(" ".join(block)), body))
-            flow.append(Paragraph(f'<font name="Amiri" color="#888888">[{stamp}]</font>', small))
-            flow.append(Spacer(1, 2 * mm))
-            block, block_start = [], None
+    flow = [Paragraph(get_display(reshape(title)), head), Spacer(1, 3 * mm)]
+    segments = [s for s in (res.get("segments") or []) if (s.get("text") or "").strip()]
+    for i, seg in enumerate(segments):
+        for line in lines_for((seg.get("text") or "").strip()):
+            flow.append(Paragraph(line, body))
+        if i % 4 == 3:
+            flow.append(Paragraph(_stamp(seg.get("start", 0) + START), stamp_style))
+            flow.append(Spacer(1, 2.5 * mm))
     doc.build(flow)
 
 
