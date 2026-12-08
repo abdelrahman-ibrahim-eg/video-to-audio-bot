@@ -28,6 +28,27 @@ MODEL = "@cf/openai/whisper-large-v3-turbo"
 WINDOW = 240      # seconds of audio per call
 OVERLAP = 5       # extra seconds each window carries for context
 SILENCE = 25      # how far a cut may slide to land on a pause
+KEEP_EXTRA = set("\u2014\u2013\u2026\u2019\u2018\u201c\u201d")
+
+
+def clean(text):
+    """Drop characters from scripts this lecture never uses.
+
+    Whisper occasionally hallucinates a word in Cyrillic, Chinese or Hebrew on a
+    stretch it cannot hear. Those are not his lecturer's words, and the Arabic
+    font has no glyphs for them, so they land on the page as empty boxes. Remove
+    the stray letters, keep everything Arabic and Latin, and say how often it
+    happened instead of doing it silently.
+    """
+    kept, dropped = [], 0
+    for ch in text:
+        o = ord(ch)
+        if (o < 128 or 0x0600 <= o <= 0x06FF or 0x0750 <= o <= 0x077F
+                or 0xFB50 <= o <= 0xFDFF or 0xFE70 <= o <= 0xFEFF or ch in KEEP_EXTRA):
+            kept.append(ch)
+        else:
+            dropped += 1
+    return " ".join("".join(kept).split()), dropped
 
 
 def _duration(path):
@@ -87,7 +108,7 @@ def run(payload):
     starts = _plan(total, _pauses(audio), limit or total)
     print("windows", len(starts), flush=True)
 
-    segments, langs, neurons = [], [], 0
+    segments, langs, neurons, stray = [], [], 0, 0
     for i, start in enumerate(starts):
         length = min(WINDOW + OVERLAP, total - start)
         clip = os.path.join(work, f"part{i}.mp3")
@@ -102,10 +123,15 @@ def run(payload):
         langs.append(info.get("language"))
         neurons += (res.get("usage") or {}).get("neurons") or 0
         # The overlap belongs to the next window: it hears that sentence whole.
-        keep_until = start + WINDOW if i < len(starts) - 1 else total
+        # The cut is where the next window actually begins, not where this one
+        # nominally ends: the cut slides onto a pause, so the two can differ by
+        # seconds, and using the nominal end transcribes that gap twice.
+        keep_until = starts[i + 1] if i < len(starts) - 1 else total
         got = 0
         for seg in res.get("segments") or []:
-            text = (seg.get("text") or "").strip()
+            text, lost = clean((seg.get("text") or "").strip())
+            if lost:
+                stray += 1
             at = start + float(seg.get("start") or 0)
             if not text or at >= keep_until:
                 continue
@@ -114,7 +140,8 @@ def run(payload):
         print("window", i, "at", stamp(start), "kept", got, "of", len(res.get("segments") or []), flush=True)
 
     segments.sort(key=lambda s: s["start"])
-    print("segments", len(segments), "neurons", round(neurons, 1), "lang", max(set(langs), key=langs.count), flush=True)
+    print("segments", len(segments), "neurons", round(neurons, 1), "lang", max(set(langs), key=langs.count),
+          "stray-script segments cleaned", stray, flush=True)
 
     out = os.path.join(os.environ.get("GITHUB_WORKSPACE", work), "out")
     os.makedirs(out, exist_ok=True)
