@@ -1,0 +1,130 @@
+"""Thin wrapper around the two ways this bot can talk to Telegram.
+
+* Telethon (MTProto, needs TG_API_ID + TG_API_HASH): any file size, up to 2 GB.
+* Cloud Bot API over HTTPS: works with the bot token alone, but Telegram only
+  lets a bot download files up to 20 MB that way.
+
+Both paths are hidden behind this class so a capability never cares which one
+is active.
+"""
+import json
+import os
+import shutil
+import urllib.parse
+import urllib.request
+
+
+class Bot:
+    def __init__(self, token, api_id="", api_hash="", dry=False):
+        self.token = token
+        self.api_id = api_id
+        self.api_hash = api_hash
+        self.dry = dry
+
+    @classmethod
+    def from_env(cls):
+        return cls(
+            token=os.environ.get("BOT_TOKEN", "").strip(),
+            api_id=os.environ.get("TG_API_ID", "").strip(),
+            api_hash=os.environ.get("TG_API_HASH", "").strip(),
+            dry=os.environ.get("DRY_RUN") == "1",
+        )
+
+    @property
+    def api(self):
+        return f"https://api.telegram.org/bot{self.token}"
+
+    @property
+    def mtproto(self):
+        return bool(self.api_id and self.api_hash)
+
+    # ---- plain HTTP Bot API -------------------------------------------------
+    def _http(self, method, data=None, timeout=60):
+        body = None
+        headers = {}
+        if data is not None:
+            body = json.dumps(data).encode()
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"{self.api}/{method}", data=body, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+
+    def send_text(self, chat_id, text, reply_to=None):
+        if self.dry:
+            print(f"[dry] text -> {chat_id}: {text}", flush=True)
+            return
+        payload = {"chat_id": chat_id, "text": text}
+        if reply_to:
+            payload["reply_to_message_id"] = reply_to
+        try:
+            self._http("sendMessage", payload)
+        except Exception as e:  # a failed courtesy message must not kill the job
+            print("sendMessage failed:", e, flush=True)
+
+    def send_audio(self, chat_id, path, title, duration, reply_to=None):
+        if self.dry:
+            print(f"[dry] audio -> {chat_id}: {path} {os.path.getsize(path)}B {int(duration)}s", flush=True)
+            return
+        if self.mtproto:
+            from telethon.tl.types import DocumentAttributeAudio
+            with self._client() as client:
+                client.start(bot_token=self.token)
+                client.send_file(
+                    chat_id,
+                    path,
+                    attributes=[DocumentAttributeAudio(duration=int(duration), title=title[:64], voice=False)],
+                    reply_to=reply_to,
+                    force_document=False,
+                )
+            return
+        boundary = "----botform"
+        parts = []
+
+        def field(k, v):
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+
+        field("chat_id", chat_id)
+        if reply_to:
+            field("reply_to_message_id", reply_to)
+        field("duration", int(duration))
+        field("title", title[:64])
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; filename="audio.ogg"\r\n'
+            f"Content-Type: audio/ogg\r\n\r\n".encode()
+        )
+        with open(path, "rb") as f:
+            parts.append(f.read())
+        parts.append(f"\r\n--{boundary}--\r\n".encode())
+        req = urllib.request.Request(
+            f"{self.api}/sendAudio",
+            data=b"".join(parts),
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        )
+        with urllib.request.urlopen(req, timeout=600) as r:
+            res = json.loads(r.read().decode())
+        if not res.get("ok"):
+            raise RuntimeError(f"sendAudio: {res}")
+
+    def download_file(self, file_id, dest_dir):
+        """Fetch a file the user sent to the bot. Returns a local path."""
+        if self.dry:
+            print(f"[dry] would download {file_id} into {dest_dir}", flush=True)
+            return None
+        if self.mtproto:
+            from telethon import utils
+            with self._client() as client:
+                client.start(bot_token=self.token)
+                media = utils.resolve_bot_file_id(file_id)
+                return client.download_media(media, file=os.path.join(dest_dir, "input"))
+        info = self._http(f"getFile?file_id={urllib.parse.quote(file_id)}")
+        if not info.get("ok"):
+            raise RuntimeError(f"getFile refused: {info}")
+        file_path = info["result"]["file_path"]
+        dest = os.path.join(dest_dir, "input.bin")
+        with urllib.request.urlopen(f"https://api.telegram.org/file/bot{self.token}/{file_path}", timeout=600) as r, open(dest, "wb") as f:
+            shutil.copyfileobj(r, f)
+        return dest
+
+    def _client(self):
+        from telethon import TelegramClient
+        return TelegramClient("bot-session", int(self.api_id), self.api_hash)
