@@ -1,4 +1,4 @@
-"""Diagnostic: prove the MTProto credentials work and a file download really runs."""
+"""Diagnostic: prove the MTProto credentials work and a real file download runs."""
 import os
 
 from bot.telegram import Bot
@@ -11,8 +11,7 @@ def run(payload):
         print("MTProto unavailable, would fall back to the 20 MB Bot API path", flush=True)
         return 1
     chat_id = payload.get("chat_id")
-    with bot._client() as client:
-        client.start(bot_token=bot.token)
+    with bot.connected() as client:
         me = client.get_me()
         print("logged in as:", me.username, me.id, flush=True)
         for m in client.get_messages(chat_id, limit=10):
