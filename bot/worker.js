@@ -75,9 +75,7 @@ export default {
     return new Response(`dispatched ${status}`);
   },
 
-  async scheduled(event, env, ctx) {
-    // Empty payload puts the job into poll mode, so a missed webhook still gets
-    // picked up within five minutes.
-    ctx.waitUntil(dispatch(env, {}));
-  },
+  // No scheduled sweep on purpose. Once the webhook is set Telegram refuses
+  // getUpdates, so a sweep could only queue a job that waits behind real work
+  // and then gets dropped. A missed webhook is not a thing worth a timer.
 };
