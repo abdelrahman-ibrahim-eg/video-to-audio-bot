@@ -4,6 +4,11 @@ This is the receiver used when the bot runs without a webhook: the job wakes on
 a schedule, polls for a few minutes, and handles anything that arrives. The
 capability registry below is the single source of truth for what the bot can do;
 a webhook front door would route to the same modules.
+
+This bot is single-user. OWNER_CHAT_ID is the only chat it will answer: every
+other chat is dropped before any capability runs, so a stranger cannot spend the
+owner's free allowances. Nothing that identifies a chat or a file is printed,
+because the repository and its Actions logs are public.
 """
 import importlib
 import os
@@ -15,6 +20,10 @@ from bot.telegram import Bot
 CAPABILITIES = ["audio"]
 
 
+def owner_chat():
+    return os.environ.get("OWNER_CHAT_ID", "").strip()
+
+
 def help_text(modules):
     lines = []
     for m in modules:
@@ -22,16 +31,24 @@ def help_text(modules):
     return "\n".join(lines) or "ابعتلي فيديو وأنا هرجّعلك الصوت."
 
 
-def handle(bot, update, modules):
+def is_owner(chat_id, owner):
+    return bool(owner) and str(chat_id) == str(owner)
+
+
+def handle(bot, update, modules, owner):
     msg = update.get("message") or update.get("channel_post") or update.get("edited_message")
     if not msg or not msg.get("chat"):
-        return
+        return "skipped"
     chat_id = msg["chat"]["id"]
+    if not is_owner(chat_id, owner):
+        # Silent: no reply, no capability, nothing that reveals the bot is live.
+        print("dropped an update from a chat that is not the owner", flush=True)
+        return "rejected"
     reply_to = msg.get("message_id")
 
     if (msg.get("text") or "").strip().startswith("/"):
         bot.send_text(chat_id, help_text(modules), reply_to)
-        return
+        return "help"
 
     for name, module in zip(CAPABILITIES, modules):
         hit = module.match(msg)
@@ -39,17 +56,21 @@ def handle(bot, update, modules):
             continue
         if hit.get("reply"):
             bot.send_text(chat_id, hit["reply"], reply_to)
-            return
+            return "refused"
         bot.send_text(chat_id, module.ack(), reply_to)
         payload = dict(hit["job"], capability=name, chat_id=chat_id, message_id=reply_to)
-        print("running", name, payload, flush=True)
         module.run(payload)
-        return
+        return "ran"
 
     bot.send_text(chat_id, help_text(modules), reply_to)
+    return "help"
 
 
 def main():
+    owner = owner_chat()
+    if not owner:
+        print("OWNER_CHAT_ID is not set; refusing to run an open bot", flush=True)
+        return 2
     bot = Bot.from_env()
     if not bot.token:
         print("no BOT_TOKEN", flush=True)
@@ -72,7 +93,7 @@ def main():
         for update in res.get("result", []):
             offset = update["update_id"] + 1
             try:
-                handle(bot, update, modules)
+                handle(bot, update, modules, owner)
             except Exception as e:
                 print("handler error:", repr(e), flush=True)
     print("done polling", flush=True)
