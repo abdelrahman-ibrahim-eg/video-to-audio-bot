@@ -35,7 +35,7 @@ def is_owner(chat_id, owner):
     return bool(owner) and str(chat_id) == str(owner)
 
 
-def handle(bot, update, modules, owner):
+def handle(bot, update, modules, owner, ack=True):
     msg = update.get("message") or update.get("channel_post") or update.get("edited_message")
     if not msg or not msg.get("chat"):
         return "skipped"
@@ -57,7 +57,8 @@ def handle(bot, update, modules, owner):
         if hit.get("reply"):
             bot.send_text(chat_id, hit["reply"], reply_to)
             return "refused"
-        bot.send_text(chat_id, module.ack(), reply_to)
+        if ack:
+            bot.send_text(chat_id, module.ack(), reply_to)
         payload = dict(hit["job"], capability=name, chat_id=chat_id, message_id=reply_to)
         module.run(payload)
         return "ran"
