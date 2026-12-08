@@ -32,10 +32,15 @@ jobs:
         with:
           python-version: '3.12'
 
-      # ffmpeg ships in the ubuntu-latest image, so there is nothing to apt-get:
-      # that step was the slowest part of every job and it once hung for minutes.
+      # ffmpeg is NOT on this image's PATH (checked: the binary is absent, which
+      # made every conversion die on FileNotFoundError). Install it, and fail
+      # loudly here rather than later if it is still missing.
       - name: Install tools
         run: |
+          set -euo pipefail
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq ffmpeg
+          command -v ffmpeg
           ffmpeg -version | head -1
           python -m pip install --quiet --upgrade pip
           python -m pip install --quiet telethon yt-dlp
