@@ -75,7 +75,6 @@ jobs:
           OWNER_CHAT_ID: ${{ secrets.OWNER_CHAT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           python -m bot.entry
@@ -100,12 +99,3 @@ jobs:
           except Exception as e:
               print("could not send the failure notice:", type(e).__name__)
           PY
-
-      - name: Keep the artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: out
-          path: out/
-          if-no-files-found: ignore
-          retention-days: 1
