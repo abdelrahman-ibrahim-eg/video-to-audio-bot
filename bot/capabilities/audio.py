@@ -6,10 +6,57 @@ import urllib.request
 
 from bot.telegram import Bot
 
-HELP = []
+HELP = [
+    "ابعتلي فيديو وأنا هرجّعلك الصوت بس، جاهز تسمعه.",
+    "",
+    "• حوّل الفيديو من الجاليري وابعته هنا زي أي فيديو.",
+    "• أو ابعت لينك مباشر لملف فيديو.",
+    "",
+    "بشتغل على أي طول فيديو، بس كل ما يبقى أطول التحويل ياخد وقت أطول.",
+]
+
 MSG_FAIL = "حصلت مشكلة وأنا بحوّل الفيديو ده. جرّب تبعته تاني، ولو كررت نفس المشكلة قولي."
 MSG_NO_AUDIO = "الفيديو ده مفيهوش صوت أصلاً، فمفيش حاجة أحوّلها."
 MSG_BIG = "الفيديو ده أكبر من اللي أقدر أستلمه. جرّب تبعت نسخة أصغر."
+MAX_BYTES = 2000 * 1024 * 1024
+
+
+def _media(msg):
+    for key in ("video", "video_note", "animation", "audio", "document"):
+        f = msg.get(key)
+        if not f or not f.get("file_id"):
+            continue
+        if key == "document" and f.get("mime_type") and not f["mime_type"].startswith(("video/", "audio/")):
+            continue
+        return f
+    return None
+
+
+def match(msg):
+    """Decide whether this message is for us, and what the job looks like."""
+    f = _media(msg)
+    if f:
+        if (f.get("file_size") or 0) > MAX_BYTES:
+            return {"reply": "الفيديو ده أكبر من ٢ جيجا، وده أكبر حجم تليجرام بيسمح بيه. لو تقدر تجيبه بجودة أقل أو مقسّم جزئين، هرجّعلك صوت كل جزء."}
+        return {
+            "job": {
+                "kind": "file",
+                "file_id": f["file_id"],
+                "file_size": f.get("file_size") or 0,
+                "file_name": f.get("file_name") or msg.get("caption") or "",
+                "duration": f.get("duration") or 0,
+            }
+        }
+    text = (msg.get("text") or "").strip()
+    if text and not text.startswith("/"):
+        for word in text.split():
+            if word.startswith(("http://", "https://")):
+                return {"job": {"kind": "url", "url": word}}
+    return None
+
+
+def ack():
+    return "استلمت الفيديو، بحوّله دلوقتي. هستغرق شوية على حسب طوله."
 
 
 def run(payload):
