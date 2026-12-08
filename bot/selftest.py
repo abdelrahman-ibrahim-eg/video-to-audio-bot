@@ -42,7 +42,7 @@ def update(chat_id, **extra):
 
 
 def main():
-    owner = "5500104683"
+    owner = "1000000001"  # a stand-in: the real id lives only in the secret
     failures = []
 
     bot = FakeBot()
@@ -82,7 +82,7 @@ def main():
         failures.append("missing owner config did not reject")
 
     logged = buf.getvalue()
-    for leak in ("5500104683", "999999", "SECRETFILEID"):
+    for leak in ("1000000001", "999999", "SECRETFILEID"):
         if leak in logged:
             failures.append(f"log output contains an identifier: {leak}")
 
