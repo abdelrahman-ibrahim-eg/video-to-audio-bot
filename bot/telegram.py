@@ -36,7 +36,9 @@ class Bot:
 
     @property
     def mtproto(self):
-        return bool(self.api_id and self.api_hash)
+        # api_id must be the numeric id from my.telegram.org; anything else
+        # falls back to the cloud Bot API instead of crashing.
+        return bool(self.api_id.isdigit() and self.api_hash)
 
     # ---- plain HTTP Bot API -------------------------------------------------
     def _http(self, method, data=None, timeout=60):
