@@ -133,6 +133,12 @@ def lecture(src, work, cf, acc, limit=0):
         print("window", i, "at", stamp(start), "kept", got, "of", len(res.get("segments") or []), flush=True)
 
     segments.sort(key=lambda s: s["start"])
+    # A join that transcribed the same seconds twice shows up as a phrase repeated
+    # within a few seconds. Say so in the log, because the transcript itself is
+    # never uploaded anywhere and the log is the only place this can be checked.
+    repeats = [(a["start"], b["text"][:40]) for a, b in zip(segments, segments[1:])
+               if b["start"] - a["start"] < 6 and a["text"].strip() == b["text"].strip()]
+    print("repeated-phrase joins:", len(repeats), repeats[:5], flush=True)
     language = max(set(langs), key=langs.count) if langs else "ar"
     print("segments", len(segments), "neurons", round(neurons, 1), "lang", language,
           "stray-script segments cleaned", stray, flush=True)
