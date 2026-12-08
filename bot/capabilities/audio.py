@@ -82,6 +82,7 @@ def run(payload):
         if not info["media"]:
             print("not a media file (a link that returned a web page?)", flush=True)
             bot.send_text(chat_id, MSG_LINK_FAIL if payload.get("kind") == "url" else MSG_FAIL, reply_to)
+            print("replied: link failure notice sent", flush=True)
             return 1
         if not info["audio"]:
             bot.send_text(chat_id, MSG_NO_AUDIO, reply_to)
@@ -93,7 +94,11 @@ def run(payload):
         print("sent", flush=True)
         return 0
     except Exception as e:
-        print("ERROR:", repr(e), flush=True)
+        msg = repr(e)
+        for secret in (payload.get("url"), payload.get("file_id")):
+            if secret:
+                msg = msg.replace(str(secret), "<hidden>")
+        print("ERROR:", msg, flush=True)
         bot.send_text(chat_id, MSG_FAIL, reply_to)
         return 1
     finally:
