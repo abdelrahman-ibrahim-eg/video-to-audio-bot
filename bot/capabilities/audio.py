@@ -105,7 +105,8 @@ def _download_url(url, workdir):
             for name in os.listdir(workdir):
                 if name.startswith("input."):
                     return os.path.join(workdir, name)
-        print("yt-dlp failed:", r.stderr[-800:], flush=True)
+        # do not echo yt-dlp stderr: it can contain the link the owner sent
+        print("yt-dlp could not handle the link (exit", r.returncode, "), trying a direct download", flush=True)
     dest = os.path.join(workdir, "input.bin")
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=600) as r, open(dest, "wb") as f:
