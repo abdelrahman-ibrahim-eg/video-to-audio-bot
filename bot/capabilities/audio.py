@@ -76,7 +76,12 @@ def run(payload):
             if not bot.mtproto and payload.get("file_size", 0) > 20 * 1024 * 1024:
                 bot.send_text(chat_id, MSG_BIG, reply_to)
                 return 0
-            src = bot.download_file(payload["file_id"], workdir)
+            src = bot.download_file(
+                payload.get("file_id") or "",
+                workdir,
+                chat_id=chat_id,
+                message_id=payload.get("message_id"),
+            )
         print("downloaded:", os.path.getsize(src) if src else 0, "bytes", flush=True)
         info = _info(src)
         if not info["media"]:
