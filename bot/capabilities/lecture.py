@@ -35,11 +35,14 @@ MSG_QUOTA_SHORT = ("الصوت اتبعتلك. التفريغ محتاج حوا�
                    "فمش هينفع أفرّغها دلوقتي. الحصة بترجع بالتدريج بعد ٢٤ ساعة من الاستخدام، "
                    "فابعتلي المحاضرة بعد شوية وأنا هفرّغها.")
 MSG_QUOTA_UNKNOWN = "مش قادر أتأكد من حصة التفريغ دلوقتي، فهبدأ أفرّغ على طول."
+MSG_QUOTA_ROOM = "الحصة المجانية فيها مكان للمحاضرة دي دلوقتي، فبدأت أفرّغ."
+MSG_QUOTA_SPENT = ("الصوت اتبعتلك. الحصة المجانية للتفريغ خلصت دلوقتي، وبترجع بالتدريج بعد ٢٤ ساعة "
+                   "من آخر استخدام. ابعتلي المحاضرة بعد كده وأنا هفرّغها.")
 MSG_ASR_QUOTA = ("الصوت اتبعتلك. التفريغ مش هيشتغل دلوقتي لأن حصة المجاني بتاعت النهاردة خلصت، "
                  "وبترجع بكرة. ابعتلي المحاضرة بكرة وأنا هفرّغها.")
 
 
-def _quota(cf, acc):
+def _estimate(cf, acc):
     """How much of the free allowance is probably left, counted conservatively.
 
     The allowance does not reset on the UTC day: Cloudflare counts the last day
@@ -71,6 +74,35 @@ def _quota(cf, acc):
         return max(0.0, NEURONS_PER_DAY - used)
     except Exception as e:
         print("quota lookup failed:", type(e).__name__, str(e)[:120], flush=True)
+        return None
+
+
+def _capacity(cf, acc, work):
+    """Ask Cloudflare itself, with one second of silence.
+
+    The usage dashboard buckets by UTC day, so it can read zero while the real
+    counter still holds yesterday's spend. Trusting it once started a lecture
+    that died at window ten of twenty-two. A one-second ping costs about one
+    neuron and answers the only question that matters: will another call be
+    accepted right now. True means yes, False means the allowance is spent,
+    None means the answer could not be had.
+    """
+    import subprocess
+    from bot.capabilities import transcribe as tr
+    clip = os.path.join(work, "ping.mp3")
+    try:
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                        "-i", "anullsrc=r=16000:cl=mono", "-t", "1", "-b:a", "32k", clip], check=True)
+        tr._transcribe(clip, cf, acc)
+        return True
+    except urllib.error.HTTPError as e:
+        body = e.read()[:300].decode("utf-8", "replace")
+        print("capacity ping:", e.code, body[:120], flush=True)
+        if e.code in (429, 402) or "allocation" in body.lower():
+            return False
+        return None
+    except Exception as e:
+        print("capacity ping failed:", type(e).__name__, str(e)[:120], flush=True)
         return None
 
 
@@ -123,16 +155,20 @@ def run(payload):
 
         cf, acc = os.environ.get("CF_API_TOKEN", ""), os.environ.get("CF_ACCOUNT_ID", "")
         need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE))
-        remaining = _quota(cf, acc)
-        if remaining is None:
+        capacity = _capacity(cf, acc, work)
+        if capacity is False:
+            bot.send_text(chat_id, MSG_QUOTA_SPENT, reply_to)
+            return 0
+        if capacity is None:
             bot.send_text(chat_id, MSG_QUOTA_UNKNOWN, reply_to)
         else:
-            pct, need_pct = int(100 * remaining / NEURONS_PER_DAY), int(100 * need / NEURONS_PER_DAY) + 1
-            print("quota left", round(remaining, 1), "need", need, flush=True)
-            if remaining < need * 1.05:
-                bot.send_text(chat_id, MSG_QUOTA_SHORT.format(pct=pct, need=need_pct), reply_to)
-                return 0
-            bot.send_text(chat_id, MSG_QUOTA_OK.format(pct=pct, need=need_pct), reply_to)
+            estimate = _estimate(cf, acc)
+            if estimate is None or estimate < need:
+                bot.send_text(chat_id, MSG_QUOTA_ROOM, reply_to)
+            else:
+                pct = int(100 * estimate / NEURONS_PER_DAY)
+                print("allowance estimate", round(estimate, 1), "need", need, flush=True)
+                bot.send_text(chat_id, MSG_QUOTA_OK.format(pct=pct, need=int(100 * need / NEURONS_PER_DAY) + 1), reply_to)
 
         try:
             data = transcribe.lecture(src, work, cf, acc)
@@ -141,7 +177,9 @@ def run(payload):
             print("transcription failed:", e.code, body, flush=True)
             quota = e.code in (429, 402) or "quota" in body.lower() or "capacity" in body.lower()
             bot.send_text(chat_id, MSG_ASR_QUOTA if quota else MSG_ASR_FAIL, reply_to)
-            return 1
+            # A spent allowance is not a crash: he has been told, so do not also
+            # fire the failure notice and say the same thing twice.
+            return 0 if quota else 1
         except Exception as e:
             print("transcription failed:", type(e).__name__, str(e)[:200], flush=True)
             bot.send_text(chat_id, MSG_ASR_FAIL, reply_to)
