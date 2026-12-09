@@ -62,7 +62,7 @@ MSG_PAUSED = ("استلمت المحاضرة والصوت اهو معاك. ال�
 # The workflow log is public and the transcriber used to write fragments of his
 # speech into it. While that is being closed, a real lecture must not start.
 # Flip to False only when the fix is on main.
-LECTURES_PAUSED = True
+LECTURES_PAUSED = False
 MSG_TOO_LONG = ("الصوت اتبعتلك. المحاضرة دي أطول من حصة يوم كامل، وحصة اليوم كفاية لحوالي "
                 "٣ ساعات ونص تفريغ. قسّمها جزئين وابعتلي كل جزء لوحده، وأنا هفرّغ كل جزء في يوم.")
 
