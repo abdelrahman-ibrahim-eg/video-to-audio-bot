@@ -64,7 +64,7 @@ class Bot:
         except Exception as e:  # a failed courtesy message must not kill the job
             print("sendMessage failed:", e, flush=True)
 
-    def send_audio(self, chat_id, path, title, duration, reply_to=None):
+    def send_audio(self, chat_id, path, title, duration, reply_to=None, thumbnail=None):
         if self.dry:
             print(f"[dry] audio -> {chat_id}: {path} {os.path.getsize(path)}B {int(duration)}s", flush=True)
             return
@@ -75,6 +75,7 @@ class Bot:
                     chat_id,
                     path,
                     attributes=[DocumentAttributeAudio(duration=int(duration), title=title[:64], voice=False)],
+                    thumb=thumbnail,
                     reply_to=reply_to,
                     force_document=False,
                 )
@@ -90,6 +91,14 @@ class Bot:
             field("reply_to_message_id", reply_to)
         field("duration", int(duration))
         field("title", title[:64])
+        if thumbnail:
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="thumbnail"; filename="cover.jpg"\r\n'
+                f"Content-Type: image/jpeg\r\n\r\n".encode()
+            )
+            with open(thumbnail, "rb") as f:
+                parts.append(f.read())
+            parts.append(b"\r\n")
         parts.append(
             f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; filename="audio.ogg"\r\n'
             f"Content-Type: audio/ogg\r\n\r\n".encode()
