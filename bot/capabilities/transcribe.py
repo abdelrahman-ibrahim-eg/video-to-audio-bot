@@ -102,6 +102,7 @@ def lecture(src, work, cf, acc, limit=0):
     print("windows", len(starts), flush=True)
 
     segments, langs, neurons, stray = [], [], 0, 0
+    partial, done = False, 0
     for i, start in enumerate(starts):
         length = min(WINDOW + OVERLAP, total - start)
         clip = os.path.join(work, f"part{i}.mp3")
@@ -110,7 +111,14 @@ def lecture(src, work, cf, acc, limit=0):
         try:
             res = _transcribe(clip, cf, acc)
         except urllib.error.HTTPError as e:
-            print("window", i, "http", e.code, e.read()[:200].decode("utf-8", "replace"), flush=True)
+            body = e.read()[:300].decode("utf-8", "replace")
+            print("window", i, "http", e.code, body[:150], flush=True)
+            if e.code in (429, 402) or "allocation" in body.lower():
+                # Out of allowance halfway through. Keep what was heard and say
+                # so: a lecture in two parts beats a lecture thrown away.
+                print("allowance ran out at window", i, "of", len(starts), flush=True)
+                partial = True
+                break
             raise
         info = res.get("transcription_info") or {}
         langs.append(info.get("language"))
@@ -120,6 +128,7 @@ def lecture(src, work, cf, acc, limit=0):
         # nominally ends: the cut slides onto a pause, so the two can differ by
         # seconds, and using the nominal end transcribes that gap twice.
         keep_until = starts[i + 1] if i < len(starts) - 1 else total
+        done = i + 1
         got = 0
         for seg in res.get("segments") or []:
             text, lost = clean((seg.get("text") or "").strip())
@@ -143,7 +152,8 @@ def lecture(src, work, cf, acc, limit=0):
     print("segments", len(segments), "neurons", round(neurons, 1), "lang", language,
           "stray-script segments cleaned", stray, flush=True)
     return {"language": language, "duration": round(total, 1), "window": WINDOW, "overlap": OVERLAP,
-            "windows": len(starts), "neurons": round(neurons, 1), "stray": stray, "segments": segments}
+            "windows": len(starts), "windows_done": done, "partial": partial,
+            "neurons": round(neurons, 1), "stray": stray, "segments": segments}
 
 
 def write_outputs(data, out_dir, work, title="تفريغ المحاضرة"):
@@ -158,7 +168,12 @@ def write_outputs(data, out_dir, work, title="تفريغ المحاضرة"):
         for seg in segments:
             f.write(f"[{stamp(seg['start'])}] {seg['text']}\n")
     pdf_path = os.path.join(out_dir, "transcript.pdf")
-    note = f"مدة المحاضرة {stamp(data['duration'])} — {len(segments)} مقطع"
+    if data.get("partial"):
+        covered = segments[-1]["start"] if segments else 0
+        note = (f"الجزء الأول — لحد {stamp(covered)} من {stamp(data['duration'])} — "
+                f"{len(segments)} مقطع. الباقي لما الحصة المجانية ترجع.")
+    else:
+        note = f"مدة المحاضرة {stamp(data['duration'])} — {len(segments)} مقطع"
     build_pdf(segments, pdf_path, work, title, note)
     print("pdf bytes", os.path.getsize(pdf_path), flush=True)
     return {"json": os.path.join(out_dir, "transcript.json"),
