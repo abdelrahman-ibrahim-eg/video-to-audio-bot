@@ -29,29 +29,36 @@ MSG_ASR_FAIL = ("الصوت اتبعتلك تمام، بس التفريغ وقع
                 "ولو حصل نفس الحاجة قوللي.")
 NEURONS_PER_DAY = 10000
 NEURONS_PER_MINUTE = 47  # measured: a 22-window lecture cost 4088 neurons
-MSG_QUOTA_OK = ("فاضل من حصة التفريغ المجانية بتاعت النهاردة حوالي {pct}%. "
+MSG_QUOTA_OK = ("فاضل من حصة التفريغ المجانية حوالي {pct}% على الأقل. "
                 "المحاضرة دي محتاجة حوالي {need}%، فبدأت أفرّغ.")
-MSG_QUOTA_SHORT = ("الصوت اتبعتلك. التفريغ محتاج حوالي {need}% من حصة النهاردة، وفاضل {pct}% بس، "
-                   "فمش هينفع أفرّغها دلوقتي. الحصة بترجع بكرة، وابعتلي المحاضرة وأنا هفرّغها.")
+MSG_QUOTA_SHORT = ("الصوت اتبعتلك. التفريغ محتاج حوالي {need}% من الحصة المجانية، وفاضل {pct}% بس، "
+                   "فمش هينفع أفرّغها دلوقتي. الحصة بترجع بالتدريج بعد ٢٤ ساعة من الاستخدام، "
+                   "فابعتلي المحاضرة بعد شوية وأنا هفرّغها.")
 MSG_QUOTA_UNKNOWN = "مش قادر أتأكد من حصة التفريغ دلوقتي، فهبدأ أفرّغ على طول."
 MSG_ASR_QUOTA = ("الصوت اتبعتلك. التفريغ مش هيشتغل دلوقتي لأن حصة المجاني بتاعت النهاردة خلصت، "
                  "وبترجع بكرة. ابعتلي المحاضرة بكرة وأنا هفرّغها.")
 
 
 def _quota(cf, acc):
-    """How many of today's free neurons are left, straight from Cloudflare.
+    """How much of the free allowance is probably left, counted conservatively.
 
-    Returns None when the answer cannot be had: the bot then says it does not
-    know instead of promising room it may not have.
+    The allowance does not reset on the UTC day: Cloudflare counts the last day
+    of usage, so yesterday's spend still blocks today's. Summing today and
+    yesterday over-counts once yesterday has aged out, and over-counting is the
+    right way to be wrong here: the bot says it cannot transcribe yet instead of
+    promising room it does not have and dying halfway through a lecture.
+
+    Returns None when the answer cannot be had at all.
     """
     if not cf or not acc:
         return None
-    # The free allocation resets on the UTC day, so ask for that day only.
-    from datetime import datetime, timezone
-    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    first = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    last = now.strftime("%Y-%m-%d")
     query = ("query { viewer { accounts(filter: {accountTag: \"%s\"}) { "
-             "aiInferenceAdaptiveGroups(limit: 50, filter: {date: \"%s\"}) { "
-             "sum { totalNeurons } } } } }" % (acc, day))
+             "aiInferenceAdaptiveGroups(limit: 200, filter: {date_geq: \"%s\", date_leq: \"%s\"}) { "
+             "sum { totalNeurons } } } } }" % (acc, first, last))
     req = urllib.request.Request(
         "https://api.cloudflare.com/client/v4/graphql",
         data=json.dumps({"query": query}).encode(),
