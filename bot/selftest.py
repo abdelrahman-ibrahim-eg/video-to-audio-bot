@@ -142,6 +142,23 @@ def main():
     if "هكمله لما الحصة ترجع" in lec.MSG_PARTIAL:
         failures.append("the partial message still promises a resume the bot cannot do")
 
+    # ---- the summary --------------------------------------------------------
+    from bot.capabilities import summarize
+    if summarize._strip("```\nنص\n```") != "نص":
+        failures.append("a fenced answer was not cleaned")
+    lt, gt = chr(60), chr(62)   # built, not typed: the tag is not markup here
+    tag = lt + "think" + gt + "أفكر" + lt + "/think" + gt
+    if summarize._strip(" " + tag + "الملخص") != "الملخص":
+        failures.append("thinking leaked into the summary")
+    long_text = " ".join(["جملة رقم %d عن ضغط الدم والأدوية." % i for i in range(600)])
+    parts = summarize._chunks(long_text, size=7000)
+    if len(parts) < 3:
+        failures.append(f"a long transcript was not split: {len(parts)} parts")
+    if " ".join(parts).replace(" ", "") != long_text.replace(" ", ""):
+        failures.append("splitting the transcript lost text")
+    if any(len(p) > 7100 for p in parts):
+        failures.append("a part is bigger than the size it was cut to")
+
     logged = buf.getvalue()
     for leak in ("1000000001", "999999", "SECRETFILEID"):
         if leak in logged:

@@ -14,8 +14,8 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from bot import allowance
-from bot.arabic_pdf import stamp
-from bot.capabilities import transcribe
+from bot.arabic_pdf import build_pdf, stamp
+from bot.capabilities import summarize, transcribe, voice
 from bot.capabilities.audio import MSG_BIG, MSG_FAIL, MSG_LINK_FAIL, MSG_NO_AUDIO, _info, _to_audio
 from bot.telegram import Bot
 
@@ -31,6 +31,11 @@ MSG_ASR_FAIL = ("الصوت اتبعتلك تمام، بس التفريغ وقع
                 "ولو حصل نفس الحاجة قوللي.")
 NEURONS_PER_DAY = 10000
 NEURONS_PER_MINUTE = 47  # measured: a 22-window lecture cost 4088 neurons
+# The summary that follows the transcript is part of this job, so the gate has to
+# count it too, or the run dies between the transcript and the summary. It is a
+# budget, not a guess about the price: what the summary really spent is measured
+# and written to the same log, so tomorrow's gate is exact.
+SUMMARY_BUDGET = 500
 MSG_QUOTA_OK = ("فاضل من حصة التفريغ المجانية حوالي {pct}% على الأقل. "
                 "المحاضرة دي محتاجة حوالي {need}%، فبدأت أفرّغ.")
 # Refused before it starts: the lecture would run out of allowance partway, so
@@ -47,6 +52,11 @@ MSG_PARTIAL = ("الحصة المجانية خلصت وأنا في نص المح
                "مقدرتش أكمّل، ولو بعتلي المحاضرة تاني بعد ما الحصة ترجع هفرّغها من الأول.")
 MSG_ASR_QUOTA = ("الصوت اتبعتلك. التفريغ مش هيشتغل دلوقتي لأن حصة المجاني بتاعت النهاردة خلصت، "
                  "وبترجع بكرة. ابعتلي المحاضرة بكرة وأنا هفرّغها.")
+MSG_NO_SUMMARY = ("التفريغ اتبعتلك، بس الملخص وقع في النص. جرّب تبعت المحاضرة تاني، "
+                  "ولو كررت نفس الحاجة قوللي.")
+MSG_NO_SPOKEN = "النسخة الصوتية من الملخص مش متاحة دلوقتي، والملخص مكتوب فوق."
+MSG_SUMMARY_PARTIAL = "الملخص ده للجزء اللي اترفع بس."
+SUMMARY_TITLE = "ملخص المحاضرة"
 MSG_TOO_LONG = ("الصوت اتبعتلك. المحاضرة دي أطول من حصة يوم كامل، وحصة اليوم كفاية لحوالي "
                 "٣ ساعات ونص تفريغ. قسّمها جزئين وابعتلي كل جزء لوحده، وأنا هفرّغ كل جزء في يوم.")
 
@@ -135,6 +145,44 @@ def ack():
     return ACK
 
 
+def _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work):
+    """The written summary, then the same summary spoken.
+
+    Each half is tried on its own, so neither can take the transcript down with
+    it: a failure is one plain line, never a dead run and never a promise of
+    something that did not arrive.
+    """
+    try:
+        result = summarize.summarize(data, cf, acc)
+    except Exception as e:
+        print("summary failed:", type(e).__name__, str(e)[:200], flush=True)
+        bot.send_text(chat_id, MSG_NO_SUMMARY, reply_to)
+        return
+    text = (result.get("text") or "").strip()
+    if result.get("neurons"):
+        allowance.record(result["neurons"], note="summary")
+        print("summary cost", result["neurons"], "neurons", flush=True)
+    if not text:
+        bot.send_text(chat_id, MSG_NO_SUMMARY, reply_to)
+        return
+    note = MSG_SUMMARY_PARTIAL if data.get("partial") else ""
+    if len(text) <= 3500:
+        bot.send_text(chat_id, (note + "\n\n" + text) if note else text, reply_to)
+        print("summary sent as a message", len(text), "chars", flush=True)
+    else:
+        path = os.path.join(work, "summary.pdf")
+        paragraphs = [{"start": 0, "text": line} for line in text.split("\n") if line.strip()]
+        build_pdf(paragraphs, path, work, SUMMARY_TITLE, note or None, every=10 ** 6)
+        bot.send_document(chat_id, path, SUMMARY_TITLE, reply_to)
+        print("summary sent as a pdf", len(text), "chars", flush=True)
+    try:
+        spoken, seconds = voice.speak(text, work)
+        bot.send_audio(chat_id, spoken, SUMMARY_TITLE, seconds, reply_to)
+    except Exception as e:
+        print("spoken version failed:", type(e).__name__, str(e)[:160], flush=True)
+        bot.send_text(chat_id, MSG_NO_SPOKEN, reply_to)
+
+
 def run(payload):
     bot = Bot.from_env()
     chat_id = int(payload["chat_id"])
@@ -163,7 +211,7 @@ def run(payload):
         print("audio sent", os.path.getsize(out), "bytes", int(duration), "s", flush=True)
 
         cf, acc = os.environ.get("CF_API_TOKEN", ""), os.environ.get("CF_ACCOUNT_ID", "")
-        need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE))
+        need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE)) + SUMMARY_BUDGET
         print("lecture needs", need, "neurons", flush=True)
 
         # A lecture longer than a whole day's allowance can never finish, and
@@ -238,6 +286,8 @@ def run(payload):
             caption = f"تفريغ المحاضرة — {stamp(data['duration'])} — {len(data['segments'])} مقطع"
         bot.send_document(chat_id, paths["pdf"], caption, reply_to)
         print("transcript sent", "partial" if data.get("partial") else "complete", flush=True)
+
+        _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work)
         return 0
     except Exception as e:
         msg = repr(e)

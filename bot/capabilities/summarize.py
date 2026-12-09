@@ -1,0 +1,153 @@
+"""The transcript -> a summary he can read in a few minutes.
+
+The lecture is spoken Arabic with English medical terms in it, and it runs for
+an hour and a half. No model takes that in one go at a price the free allowance
+can carry, so the text is cut into parts, each part is summarised, and the parts
+are folded into one summary. Nothing is invented: every prompt says to use only
+what the transcript says, because a summary that quietly adds a drug or a dose
+is worse than no summary.
+
+The cost is measured, not guessed: the API returns what each call spent, and the
+total goes into the same allowance log the gate reads before the next lecture.
+"""
+import json
+import re
+import urllib.error
+import urllib.request
+
+MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
+CHUNK = 7000          # characters of transcript per call
+CHUNK_TOKENS = 420    # what one part's summary may spend on its answer
+MERGE_TOKENS = 700    # and the final one
+# He reads this on a phone between shifts, so it has to be a minute's reading,
+# and the spoken version a couple of minutes. Past this, the model is asked once
+# more to cut, because a summary nobody finishes is not a summary.
+TARGET_CHARS = 1500
+HARD_CHARS = 2000
+# Published rates for this model, used only if the response omits the number.
+IN_RATE, OUT_RATE = 4625 / 1e6, 30475 / 1e6
+
+SYSTEM = ("انت بتلخّص محاضرات لطالب صيدلة مصري. اكتب بعربي واضح ومبسط، "
+          "وسيب المصطلحات العلمية وأسماء الأدوية بالإنجليزي زي ما اتقالت في المحاضرة. "
+          "مفيش مقدمة، ومفيش كلام عن نفسك، ومفيش أي معلومة مش موجودة في النص. /no_think")
+
+PART = ("دي الجزء {i} من {n} من تفريغ محاضرة. لخّص الجزء ده في نقاط مختصرة، "
+        "وخلّي بالك من الأرقام وأسماء الأدوية والمصطلحات المهمة. "
+        "استخدم اللي في النص بس، ومتضيفش حاجة من عندك.")
+
+MERGE = ("دي ملخصات أجزاء محاضرة واحدة، بالترتيب. اجمعهم في ملخص واحد منظم: "
+         "عناوين قصيرة، وتحتها نقاط، والأرقام وأسماء الأدوية والمصطلحات تفضل زي ما هي. "
+         "الطول في حدود ٢٠٠ كلمة، وابدأ بالملخص على طول من غير مقدمة. "
+         "الملخص ده حد هيقراه في دقيقة وهو ماشي، فمتحطش أي حاجة مش ضرورية.")
+
+SHORTER = ("الملخص ده طويل. اختصره في حدود ٢٠٠ كلمة: سيب الأرقام وأسماء الأدوية والمصطلحات "
+           "زي ما هي، وشيل أي كلام ممكن يستغنى عنه، وارجّع الملخص بس من غير مقدمة.")
+
+
+def _strip(text):
+    """Answers arrive dressed: a fence around the good part, or the model
+    thinking out loud before it answers. The fence comes off and the thinking
+    goes; the summary itself is kept."""
+    text = text or ""
+    text = re.sub(r"(?s)```[a-zA-Z]*\s*\n?(.*?)```", r"\1", text)
+    text = re.sub(r"(?s)<?think(?:ing)?>.*?</think>", "", text)
+    return text.strip()
+
+
+def _call(messages, cf, acc, max_tokens):
+    """One call. Returns (text, neurons)."""
+    body = json.dumps({"messages": messages, "max_tokens": max_tokens,
+                       "temperature": 0.3}).encode()
+    req = urllib.request.Request(
+        f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{MODEL}",
+        data=body, headers={"Authorization": f"Bearer {cf}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        data = json.loads(r.read().decode())
+    result = data.get("result") or {}
+    text = result.get("response") or result.get("text") or ""
+    if isinstance(text, list):  # some chat models answer as message parts
+        text = " ".join(str(p.get("text", p)) if isinstance(p, dict) else str(p) for p in text)
+    usage = result.get("usage") or {}
+    neurons = usage.get("neurons")
+    if not neurons:
+        neurons = (usage.get("prompt_tokens") or 0) * IN_RATE + \
+                  (usage.get("completion_tokens") or 0) * OUT_RATE
+    return _strip(text), float(neurons or 0)
+
+
+def _chunks(text, size=CHUNK):
+    """Cut on sentence ends near the size, so a sentence is not split in two."""
+    text = " ".join((text or "").split())
+    out, start = [], 0
+    while start < len(text):
+        end = min(len(text), start + size)
+        if end < len(text):
+            window = text[start:end]
+            cut = max(window.rfind(". "), window.rfind("؟ "), window.rfind("! "), window.rfind("، "))
+            if cut > size * 0.5:
+                end = start + cut + 1
+        out.append(text[start:end].strip())
+        start = end
+    return [c for c in out if c]
+
+
+def transcript_text(data):
+    return " ".join(seg.get("text", "") for seg in (data.get("segments") or [])).strip()
+
+
+def summarize(data, cf, acc):
+    """The whole lecture -> one summary. Returns what he reads, plus what it cost."""
+    text = transcript_text(data)
+    if not text:
+        return {"text": "", "neurons": 0.0, "chunks": 0, "partial": False}
+    parts = _chunks(text)
+    summaries, neurons, done, partial = [], 0.0, 0, False
+    for i, part in enumerate(parts):
+        try:
+            got, spent = _call([{"role": "system", "content": SYSTEM},
+                                {"role": "user", "content": PART.format(i=i + 1, n=len(parts)) + "\n\n" + part}],
+                               cf, acc, CHUNK_TOKENS)
+        except urllib.error.HTTPError as e:
+            body = e.read()[:300].decode("utf-8", "replace")
+            print("summary part", i + 1, "http", e.code, body[:120], flush=True)
+            if e.code in (429, 402) or "allocation" in body.lower():
+                partial = True
+                break
+            raise
+        if got:
+            summaries.append(got)
+        neurons += spent
+        done = i + 1
+        print("summary part", i + 1, "of", len(parts), "kept", len(got), "chars", flush=True)
+
+    if not summaries:
+        return {"text": "", "neurons": neurons, "chunks": done, "partial": partial}
+    if len(summaries) == 1:
+        final = summaries[0]
+    else:
+        joined = "\n\n".join(f"[جزء {i + 1}]\n{s}" for i, s in enumerate(summaries))
+        try:
+            final, spent = _call([{"role": "system", "content": SYSTEM},
+                                  {"role": "user", "content": MERGE + "\n\n" + joined}],
+                                 cf, acc, MERGE_TOKENS)
+            neurons += spent
+        except urllib.error.HTTPError as e:
+            body = e.read()[:300].decode("utf-8", "replace")
+            print("summary merge http", e.code, body[:120], flush=True)
+            # No fold-up: the parts still read, one after the other.
+            final = "\n\n".join(summaries)
+            partial = True
+    final = final.strip()
+    if len(final) > HARD_CHARS:
+        try:
+            shorter, spent = _call([{"role": "system", "content": SYSTEM},
+                                    {"role": "user", "content": SHORTER + "\n\n" + final}],
+                                   cf, acc, MERGE_TOKENS)
+            neurons += spent
+            if shorter:
+                final = shorter
+                print("summary shortened to", len(final), "chars", flush=True)
+        except urllib.error.HTTPError as e:
+            # Too long is a lesser problem than missing: keep what there is.
+            print("summary shorten http", e.code, flush=True)
+    return {"text": final, "neurons": round(neurons, 1), "chunks": done, "partial": partial}

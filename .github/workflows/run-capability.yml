@@ -49,7 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet --upgrade pip
-          python -m pip install --quiet telethon yt-dlp imageio-ffmpeg reportlab arabic-reshaper python-bidi
+          python -m pip install --quiet telethon yt-dlp imageio-ffmpeg reportlab arabic-reshaper python-bidi edge-tts
           python - <<'PY'
           import imageio_ffmpeg, os, shutil, subprocess, sys
           try:
