@@ -57,6 +57,12 @@ MSG_NO_SUMMARY = ("التفريغ اتبعتلك، بس الملخص وقع في
 MSG_NO_SPOKEN = "النسخة الصوتية من الملخص مش متاحة دلوقتي، والملخص مكتوب فوق."
 MSG_SUMMARY_PARTIAL = "الملخص ده للجزء اللي اترفع بس."
 SUMMARY_TITLE = "ملخص المحاضرة"
+MSG_PAUSED = ("استلمت المحاضرة والصوت اهو معاك. التفريغ واقف شوية دلوقتي عشان بصلّح حاجة "
+              "في البوت، وهبعتلك أول ما يرجع.")
+# The workflow log is public and the transcriber used to write fragments of his
+# speech into it. While that is being closed, a real lecture must not start.
+# Flip to False only when the fix is on main.
+LECTURES_PAUSED = True
 MSG_TOO_LONG = ("الصوت اتبعتلك. المحاضرة دي أطول من حصة يوم كامل، وحصة اليوم كفاية لحوالي "
                 "٣ ساعات ونص تفريغ. قسّمها جزئين وابعتلي كل جزء لوحده، وأنا هفرّغ كل جزء في يوم.")
 
@@ -210,6 +216,11 @@ def run(payload):
         bot.send_audio(chat_id, out, title, duration, reply_to)
         print("audio sent", os.path.getsize(out), "bytes", int(duration), "s", flush=True)
 
+        if LECTURES_PAUSED:
+            bot.send_text(chat_id, MSG_PAUSED, reply_to)
+            print("paused: the transcript path is closed while the log leak is fixed", flush=True)
+            return 0
+
         cf, acc = os.environ.get("CF_API_TOKEN", ""), os.environ.get("CF_ACCOUNT_ID", "")
         need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE)) + SUMMARY_BUDGET
         print("lecture needs", need, "neurons", flush=True)
@@ -260,9 +271,9 @@ def run(payload):
         try:
             data = transcribe.lecture(src, work, cf, acc)
         except urllib.error.HTTPError as e:
-            body = e.read()[:300].decode("utf-8", "replace")
-            print("transcription failed:", e.code, body, flush=True)
-            quota = e.code in (429, 402) or "quota" in body.lower() or "capacity" in body.lower()
+            message = transcribe.error_message(e)
+            print("transcription failed:", e.code, message, flush=True)
+            quota = e.code in (429, 402) or "quota" in message.lower() or "capacity" in message.lower()
             bot.send_text(chat_id, MSG_ASR_QUOTA if quota else MSG_ASR_FAIL, reply_to)
             # A spent allowance is not a crash: he has been told, so do not also
             # fire the failure notice and say the same thing twice.

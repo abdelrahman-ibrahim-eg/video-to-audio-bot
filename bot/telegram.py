@@ -54,7 +54,9 @@ class Bot:
 
     def send_text(self, chat_id, text, reply_to=None):
         if self.dry:
-            print(f"[dry] text -> {chat_id}: {text}", flush=True)
+            # Never the text itself: a dry run may be printing a summary, and
+            # this log is public.
+            print(f"[dry] text -> {chat_id}: {len(text)} chars", flush=True)
             return
         payload = {"chat_id": chat_id, "text": text}
         if reply_to:

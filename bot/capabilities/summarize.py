@@ -49,6 +49,19 @@ SHORTER = ("الملخص ده طويل. اختصره في حدود ٢٠٠ كلم
            "زي ما هي، وشيل أي كلام ممكن يستغنى عنه، وارجّع الملخص بس من غير مقدمة.")
 
 
+def _error_message(e):
+    """The service's own words about the failure, never the raw body: a service
+    may echo the request back, and the request holds his lecture."""
+    try:
+        data = json.loads(e.read()[:2000].decode("utf-8", "replace"))
+    except Exception:
+        return "(no message)"
+    errors = data.get("errors") or []
+    if isinstance(errors, list) and errors:
+        return str((errors[0] or {}).get("message") or "")[:200]
+    return str(data.get("message") or data.get("error") or "")[:200]
+
+
 def _strip(text):
     """Answers arrive dressed: a fence around the good part, or the model
     thinking out loud before it answers. The fence comes off and the thinking
@@ -113,9 +126,9 @@ def summarize(data, cf, acc):
                                 {"role": "user", "content": PART.format(i=i + 1, n=len(parts)) + "\n\n" + part}],
                                cf, acc, CHUNK_TOKENS)
         except urllib.error.HTTPError as e:
-            body = e.read()[:300].decode("utf-8", "replace")
-            print("summary part", i + 1, "http", e.code, body[:120], flush=True)
-            if e.code in (429, 402) or "allocation" in body.lower():
+            message = _error_message(e)
+            print("summary part", i + 1, "http", e.code, message, flush=True)
+            if e.code in (429, 402) or "allocation" in message.lower():
                 partial = True
                 break
             raise
@@ -137,8 +150,7 @@ def summarize(data, cf, acc):
                                  cf, acc, MERGE_TOKENS)
             neurons += spent
         except urllib.error.HTTPError as e:
-            body = e.read()[:300].decode("utf-8", "replace")
-            print("summary merge http", e.code, body[:120], flush=True)
+            print("summary merge http", e.code, _error_message(e), flush=True)
             # No fold-up: the parts still read, one after the other.
             final = "\n\n".join(summaries)
             partial = True

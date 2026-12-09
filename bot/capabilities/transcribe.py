@@ -51,6 +51,24 @@ def clean(text):
     return " ".join("".join(kept).split()), dropped
 
 
+def error_message(e):
+    """What a failed call said, without the raw body: a service is free to echo
+    the request back in an error, and the request carries his lecture."""
+    try:
+        body = e.read()[:2000].decode("utf-8", "replace")
+    except Exception:
+        return ""
+    try:
+        data = json.loads(body)
+    except Exception:
+        return "(no message)"
+    errors = data.get("errors") or []
+    if isinstance(errors, list) and errors:
+        first = errors[0] or {}
+        return str(first.get("message") or "")[:200]
+    return str(data.get("message") or data.get("error") or "")[:200]
+
+
 def _duration(path):
     proc = subprocess.run(["ffmpeg", "-hide_banner", "-i", path], capture_output=True, text=True)
     m = re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", proc.stderr or "")
@@ -111,8 +129,7 @@ def lecture(src, work, cf, acc, limit=0):
         try:
             res = _transcribe(clip, cf, acc)
         except urllib.error.HTTPError as e:
-            body = e.read()[:300].decode("utf-8", "replace")
-            print("window", i, "http", e.code, body[:150], flush=True)
+            print("window", i, "http", e.code, error_message(e), flush=True)
             if e.code in (429, 402) or "allocation" in body.lower():
                 # Out of allowance halfway through. Keep what was heard and say
                 # so: a lecture in two parts beats a lecture thrown away.
@@ -143,11 +160,12 @@ def lecture(src, work, cf, acc, limit=0):
 
     segments.sort(key=lambda s: s["start"])
     # A join that transcribed the same seconds twice shows up as a phrase repeated
-    # within a few seconds. Say so in the log, because the transcript itself is
-    # never uploaded anywhere and the log is the only place this can be checked.
-    repeats = [(a["start"], b["text"][:40]) for a, b in zip(segments, segments[1:])
+    # within a few seconds. This log is public, so it says where and how long, and
+    # never what was said: the words of his lecture are not ours to publish.
+    repeats = [(round(a["start"], 1), round(b["start"] - a["start"], 2), len(b["text"]))
+               for a, b in zip(segments, segments[1:])
                if b["start"] - a["start"] < 6 and a["text"].strip() == b["text"].strip()]
-    print("repeated-phrase joins:", len(repeats), repeats[:5], flush=True)
+    print("repeated-phrase joins:", len(repeats), "at (start, gap, chars):", repeats[:5], flush=True)
     language = max(set(langs), key=langs.count) if langs else "ar"
     print("segments", len(segments), "neurons", round(neurons, 1), "lang", language,
           "stray-script segments cleaned", stray, flush=True)

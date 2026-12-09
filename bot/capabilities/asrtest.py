@@ -44,19 +44,21 @@ def run(payload):
         with urllib.request.urlopen(req, timeout=300) as r:
             data = json.loads(r.read())
     except urllib.error.HTTPError as e:
-        print("asr http error", e.code, e.read()[:300].decode("utf-8", "replace"), flush=True)
+        print("asr http error", e.code, "(body withheld: this log is public)", flush=True)
         return 1
     except Exception as e:
         print("asr failed", type(e).__name__, str(e)[:200], flush=True)
         return 1
 
     res = data.get("result") or {}
+    # This log is public. What matters here is whether words came back and how
+    # many, never the words themselves: they are his lecture.
+    text = res.get("text") or ""
+    segments = res.get("segments") or []
     print("success", data.get("success"), "lang", (res.get("transcription_info") or {}).get("language"),
           "duration", (res.get("transcription_info") or {}).get("duration"), flush=True)
     print("neurons", (res.get("usage") or {}).get("neurons"), flush=True)
-    print("---- transcript start ----", flush=True)
-    print(res.get("text", ""), flush=True)
-    print("---- transcript end ----", flush=True)
-    for seg in (res.get("segments") or [])[:5]:
-        print("seg", seg.get("start"), "->", seg.get("end"), seg.get("text", "")[:120], flush=True)
+    print("text chars", len(text), "| segments", len(segments),
+          "| first segment at", (segments[0].get("start") if segments else None),
+          "| longest segment chars", max((len(x.get("text") or "") for x in segments), default=0), flush=True)
     return 0
