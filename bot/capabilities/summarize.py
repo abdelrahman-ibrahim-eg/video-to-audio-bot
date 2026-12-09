@@ -15,7 +15,12 @@ import re
 import urllib.error
 import urllib.request
 
-MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
+# Checked against this account's own model list, not the pricing page: the qwen3
+# 30B that the price list still shows is not in the catalog ("Model not found"),
+# so it would have failed on the first real lecture. This one is there, takes
+# 256k tokens of context, and is the cheapest model on the account that is
+# actually multilingual.
+MODEL = "@cf/google/gemma-4-26b-a4b-it"
 CHUNK = 7000          # characters of transcript per call
 CHUNK_TOKENS = 420    # what one part's summary may spend on its answer
 MERGE_TOKENS = 700    # and the final one
@@ -25,7 +30,7 @@ MERGE_TOKENS = 700    # and the final one
 TARGET_CHARS = 1500
 HARD_CHARS = 2000
 # Published rates for this model, used only if the response omits the number.
-IN_RATE, OUT_RATE = 4625 / 1e6, 30475 / 1e6
+IN_RATE, OUT_RATE = 9091 / 1e6, 27273 / 1e6
 
 SYSTEM = ("انت بتلخّص محاضرات لطالب صيدلة مصري. اكتب بعربي واضح ومبسط، "
           "وسيب المصطلحات العلمية وأسماء الأدوية بالإنجليزي زي ما اتقالت في المحاضرة. "
