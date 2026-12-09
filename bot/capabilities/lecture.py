@@ -38,6 +38,8 @@ MSG_QUOTA_UNKNOWN = "مش قادر أتأكد من حصة التفريغ دلو�
 MSG_QUOTA_ROOM = "الحصة المجانية فيها مكان للمحاضرة دي دلوقتي، فبدأت أفرّغ."
 MSG_QUOTA_SPENT = ("الصوت اتبعتلك. الحصة المجانية للتفريغ خلصت دلوقتي، وبترجع بالتدريج بعد ٢٤ ساعة "
                    "من آخر استخدام. ابعتلي المحاضرة بعد كده وأنا هفرّغها.")
+MSG_PARTIAL = ("الحصة المجانية خلصت وأنا في نص المحاضرة، فبعتلك الجزء اللي خلص لحد {upto}. "
+               "الباقي هكمله لما الحصة ترجع، ومش محتاج تبعت المحاضرة تاني.")
 MSG_ASR_QUOTA = ("الصوت اتبعتلك. التفريغ مش هيشتغل دلوقتي لأن حصة المجاني بتاعت النهاردة خلصت، "
                  "وبترجع بكرة. ابعتلي المحاضرة بكرة وأنا هفرّغها.")
 
@@ -186,9 +188,15 @@ def run(payload):
             return 1
 
         paths = transcribe.write_outputs(data, os.path.join(work, "out"), work)
-        caption = f"تفريغ المحاضرة — {stamp(data['duration'])} — {len(data['segments'])} مقطع"
+        if data.get("partial"):
+            covered = data["segments"][-1]["start"] if data["segments"] else 0
+            caption = (f"تفريغ المحاضرة — الجزء الأول لحد {stamp(covered)} — "
+                       f"{len(data['segments'])} مقطع")
+            bot.send_text(chat_id, MSG_PARTIAL.format(upto=stamp(covered)), reply_to)
+        else:
+            caption = f"تفريغ المحاضرة — {stamp(data['duration'])} — {len(data['segments'])} مقطع"
         bot.send_document(chat_id, paths["pdf"], caption, reply_to)
-        print("transcript sent", flush=True)
+        print("transcript sent", "partial" if data.get("partial") else "complete", flush=True)
         return 0
     except Exception as e:
         msg = repr(e)
