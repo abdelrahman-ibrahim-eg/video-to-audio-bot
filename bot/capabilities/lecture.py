@@ -35,7 +35,7 @@ NEURONS_PER_MINUTE = 47  # measured: a 22-window lecture cost 4088 neurons
 # count it too, or the run dies between the transcript and the summary. It is a
 # budget, not a guess about the price: what the summary really spent is measured
 # and written to the same log, so tomorrow's gate is exact.
-SUMMARY_BUDGET = 500
+SUMMARY_BUDGET = 1200
 MSG_QUOTA_OK = ("فاضل من حصة التفريغ المجانية حوالي {pct}% على الأقل. "
                 "المحاضرة دي محتاجة حوالي {need}%، فبدأت أفرّغ.")
 # Refused before it starts: the lecture would run out of allowance partway, so

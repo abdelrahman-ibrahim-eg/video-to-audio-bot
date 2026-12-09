@@ -18,6 +18,12 @@
    "neurons": 1904.1,
    "minutes": 0,
    "note": "measured by Cloudflare analytics, hour 00:00Z, the run that stopped at window 10"
+  },
+  {
+   "at": "2026-12-09T17:16:23Z",
+   "neurons": 290.0,
+   "minutes": 0,
+   "note": "summariser model tests, measured per call"
   }
  ]
 }

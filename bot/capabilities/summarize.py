@@ -16,12 +16,12 @@ import re
 import urllib.error
 import urllib.request
 
-# Checked against this account's own model list, not the pricing page: the qwen3
-# 30B that the price list still shows is not in the catalog ("Model not found"),
-# so it would have failed on the first real lecture. This one is there, takes
-# 256k tokens of context, and is the cheapest model on the account that is
-# actually multilingual.
-MODEL = "@cf/google/gemma-4-26b-a4b-it"
+# Chosen by running the real prompt through this account's models, not from the
+# pricing page: the qwen3 30B the price list still shows is not in the catalog at
+# all ("Model not found"), gemma-4 and glm-4.7-flash spend the whole answer
+# budget thinking and return nothing, and this one answers, keeps every English
+# drug name, and costs about fifty neurons for a three-thousand-character part.
+MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct"
 CHUNK = 7000          # characters of transcript per call
 CHUNK_TOKENS = 420    # what one part's summary may spend on its answer
 MERGE_TOKENS = 700    # and the final one
@@ -30,7 +30,7 @@ MERGE_TOKENS = 700    # and the final one
 # more to cut, because a summary nobody finishes is not a summary.
 HARD_CHARS = 2000
 # Published rates for this model, used only if the response omits the number.
-IN_RATE, OUT_RATE = 9091 / 1e6, 27273 / 1e6
+IN_RATE, OUT_RATE = 31876 / 1e6, 50488 / 1e6
 
 SYSTEM = ("انت بتلخّص محاضرات لطالب صيدلة مصري. اكتب بعربي واضح ومبسط، "
           "وسيب المصطلحات العلمية وأسماء الأدوية بالإنجليزي زي ما اتقالت في المحاضرة. "
@@ -82,7 +82,16 @@ def _call(messages, cf, acc, max_tokens):
     with urllib.request.urlopen(req, timeout=300) as r:
         data = json.loads(r.read().decode())
     result = data.get("result") or {}
-    text = result.get("response") or result.get("text") or ""
+    # Models on this account answer in two shapes: the chat shape
+    # (choices[0].message.content) and the older one (response). Read both, and
+    # never assume an empty string means the model had nothing to say.
+    text = ""
+    choices = result.get("choices") or []
+    if choices:
+        message = (choices[0] or {}).get("message") or {}
+        text = message.get("content") or ""
+    if not text:
+        text = result.get("response") or result.get("text") or ""
     if isinstance(text, list):  # some chat models answer as message parts
         text = " ".join(str(p.get("text", p)) if isinstance(p, dict) else str(p) for p in text)
     usage = result.get("usage") or {}
