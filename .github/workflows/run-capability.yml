@@ -81,9 +81,10 @@ jobs:
 
       # A run that dies must not leave him with a promise and no answer.
       - name: Say so when the run fails
-        # Only for a real message of his. A diagnostic run that fails on purpose
-        # must not text him a false alarm.
-        if: failure() && (github.event.client_payload.capability == 'lecture' || github.event.client_payload.capability == 'audio')
+        # Only when the dispatch carried a real Telegram update, i.e. he actually
+        # sent something. A diagnostic or a probe that fails on purpose must not
+        # text him a false alarm, and that is what happened three times.
+        if: failure() && github.event.client_payload.update
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           OWNER_CHAT_ID: ${{ secrets.OWNER_CHAT_ID }}
