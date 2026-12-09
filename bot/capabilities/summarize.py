@@ -1,11 +1,12 @@
-"""The transcript -> a summary he can read in a few minutes.
+"""The transcript -> a summary he can read in a minute.
 
 The lecture is spoken Arabic with English medical terms in it, and it runs for
-an hour and a half. No model takes that in one go at a price the free allowance
-can carry, so the text is cut into parts, each part is summarised, and the parts
-are folded into one summary. Nothing is invented: every prompt says to use only
-what the transcript says, because a summary that quietly adds a drug or a dose
-is worse than no summary.
+an hour and a half. The text is cut into parts, each part is summarised, and the
+parts are folded into one summary: one call over the whole transcript would be
+cheaper but a bad answer costs more than the neurons, and a part that fails
+leaves the rest of the lecture intact. Nothing is invented: every prompt says to
+use only what the transcript says, because a summary that quietly adds a drug or
+a dose is worse than no summary.
 
 The cost is measured, not guessed: the API returns what each call spent, and the
 total goes into the same allowance log the gate reads before the next lecture.
@@ -27,14 +28,13 @@ MERGE_TOKENS = 700    # and the final one
 # He reads this on a phone between shifts, so it has to be a minute's reading,
 # and the spoken version a couple of minutes. Past this, the model is asked once
 # more to cut, because a summary nobody finishes is not a summary.
-TARGET_CHARS = 1500
 HARD_CHARS = 2000
 # Published rates for this model, used only if the response omits the number.
 IN_RATE, OUT_RATE = 9091 / 1e6, 27273 / 1e6
 
 SYSTEM = ("انت بتلخّص محاضرات لطالب صيدلة مصري. اكتب بعربي واضح ومبسط، "
           "وسيب المصطلحات العلمية وأسماء الأدوية بالإنجليزي زي ما اتقالت في المحاضرة. "
-          "مفيش مقدمة، ومفيش كلام عن نفسك، ومفيش أي معلومة مش موجودة في النص. /no_think")
+          "مفيش مقدمة، ومفيش كلام عن نفسك، ومفيش أي معلومة مش موجودة في النص.")
 
 PART = ("دي الجزء {i} من {n} من تفريغ محاضرة. لخّص الجزء ده في نقاط مختصرة، "
         "وخلّي بالك من الأرقام وأسماء الأدوية والمصطلحات المهمة. "
