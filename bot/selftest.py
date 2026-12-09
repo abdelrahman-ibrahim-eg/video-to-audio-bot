@@ -6,8 +6,9 @@ import io
 import os
 import sys
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 
-from bot import poll
+from bot import allowance, poll
 
 
 class FakeBot:
@@ -80,6 +81,66 @@ def main():
         empty_owner = poll.handle(FakeBot(), update(123, video={"file_id": "X"}), [FakeCapability()], "")
     if empty_owner != "rejected":
         failures.append("missing owner config did not reject")
+
+    # ---- the allowance gate -------------------------------------------------
+    # His lecture of 9 December: 86 minutes, about 4,100 neurons. The log holds
+    # what Cloudflare measured for the two days before it.
+    now = datetime(2026, 12, 9, 13, 38, tzinfo=timezone.utc)
+    spent_log = [{"at": datetime(2026, 12, 8, 16, 0, tzinfo=timezone.utc), "neurons": 4228.4},
+                 {"at": datetime(2026, 12, 8, 17, 0, tzinfo=timezone.utc), "neurons": 4939.6},
+                 {"at": datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc), "neurons": 1904.1}]
+    if abs(allowance.spent(spent_log, now) - 11072.1) > 1:
+        failures.append(f"spent over the rolling day is wrong: {allowance.spent(spent_log, now)}")
+
+    fits, when = allowance.fits(spent_log, 4100, now)
+    if fits:
+        failures.append("a lecture that cannot finish was allowed to start")
+    # 4,228 ages out at 16:00Z, 4,939 at 17:00Z. The first moment 4,100 fits is
+    # 17:00Z, which is 7 in the evening in Cairo.
+    if not when or when != datetime(2026, 12, 9, 17, 0, tzinfo=timezone.utc):
+        failures.append(f"the time the room comes back is wrong: {when}")
+    elif allowance.clock_ar(when) != "٧ بالليل":
+        failures.append(f"the clock time he reads is wrong: {allowance.clock_ar(when)}")
+
+    # Two lectures in one day never fit: the allowance is one lecture's worth.
+    fits_two, _ = allowance.fits(spent_log + [{"at": now, "neurons": 4100}], 4100, now)
+    if fits_two:
+        failures.append("a second lecture on the same day was allowed")
+
+    # Nothing measured yet: the gate must not refuse on a guess.
+    fits_empty, _ = allowance.fits([], 4100, now)
+    if not fits_empty:
+        failures.append("an empty log refused a lecture instead of letting the live check decide")
+
+    # Spend older than the rolling day cannot count against today.
+    old = [{"at": now - timedelta(hours=30), "neurons": 9000}]
+    fits_old, _ = allowance.fits(old, 4100, now)
+    if not fits_old:
+        failures.append("spend from two days ago blocked today")
+
+    # A lecture longer than a whole day's allowance can never fit, and must say so
+    # by refusing with no time rather than promising one.
+    never, never_when = allowance.fits([], 12000, now)
+    if never or never_when is not None:
+        failures.append("a lecture bigger than a day's allowance got a promise instead of a refusal")
+
+    # A clean day with room takes the lecture.
+    room_today = [{"at": now - timedelta(hours=2), "neurons": 1000}]
+    fits_ok, _ = allowance.fits(room_today, 4100, now)
+    if not fits_ok:
+        failures.append("a lecture that fits was refused")
+
+    # The messages he actually reads, filled in the way the lecture fills them.
+    from bot.capabilities import lecture as lec
+    text = lec.MSG_QUOTA_SHORT.format(need=42, left="ومفيش منها فاضي دلوقتي",
+                                      when=lec.MSG_WHEN.format(clock="٧ بالليل") + " ")
+    for must in ("42", "٧ بالليل", "مش هينفع أفرّغها"):
+        if must not in text:
+            failures.append(f"the refusal message is missing {must!r}")
+    if "{" in text or "}" in text:
+        failures.append("a placeholder was left unfilled in the refusal message")
+    if "هكمله لما الحصة ترجع" in lec.MSG_PARTIAL:
+        failures.append("the partial message still promises a resume the bot cannot do")
 
     logged = buf.getvalue()
     for leak in ("1000000001", "999999", "SECRETFILEID"):

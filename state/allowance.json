@@ -1,0 +1,23 @@
+{
+ "note": "What each lecture run spent, in neurons, and when. Written by the bot, read by the gate that decides whether the next lecture fits in the free allowance. Counts and times only.",
+ "entries": [
+  {
+   "at": "2026-12-08T16:00:00Z",
+   "neurons": 4228.4,
+   "minutes": 0,
+   "note": "measured by Cloudflare analytics, hour 15:00Z"
+  },
+  {
+   "at": "2026-12-08T17:00:00Z",
+   "neurons": 4939.6,
+   "minutes": 0,
+   "note": "measured by Cloudflare analytics, hour 16:00Z"
+  },
+  {
+   "at": "2026-12-09T01:00:00Z",
+   "neurons": 1904.1,
+   "minutes": 0,
+   "note": "measured by Cloudflare analytics, hour 00:00Z, the run that stopped at window 10"
+  }
+ ]
+}

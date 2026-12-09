@@ -11,7 +11,9 @@ import os
 import shutil
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
 
+from bot import allowance
 from bot.arabic_pdf import stamp
 from bot.capabilities import transcribe
 from bot.capabilities.audio import MSG_BIG, MSG_FAIL, MSG_LINK_FAIL, MSG_NO_AUDIO, _info, _to_audio
@@ -31,17 +33,22 @@ NEURONS_PER_DAY = 10000
 NEURONS_PER_MINUTE = 47  # measured: a 22-window lecture cost 4088 neurons
 MSG_QUOTA_OK = ("فاضل من حصة التفريغ المجانية حوالي {pct}% على الأقل. "
                 "المحاضرة دي محتاجة حوالي {need}%، فبدأت أفرّغ.")
-MSG_QUOTA_SHORT = ("الصوت اتبعتلك. التفريغ محتاج حوالي {need}% من الحصة المجانية، وفاضل {pct}% بس، "
-                   "فمش هينفع أفرّغها دلوقتي. الحصة بترجع بالتدريج بعد ٢٤ ساعة من الاستخدام، "
-                   "فابعتلي المحاضرة بعد شوية وأنا هفرّغها.")
+# Refused before it starts: the lecture would run out of allowance partway, so
+# what he gets is the audio and a time he can send it again.
+MSG_QUOTA_SHORT = ("الصوت اتبعتلك. المحاضرة دي محتاجة حوالي {need}% من حصة التفريغ المجانية، "
+                   "{left}، فمش هينفع أفرّغها دلوقتي وأنا عارف إنها هتقطع في النص. {when}"
+                   "ابعتلي المحاضرة تاني بعد كده وأنا هفرّغها كاملة.")
 MSG_QUOTA_UNKNOWN = "مش قادر أتأكد من حصة التفريغ دلوقتي، فهبدأ أفرّغ على طول."
 MSG_QUOTA_ROOM = "الحصة المجانية فيها مكان للمحاضرة دي دلوقتي، فبدأت أفرّغ."
-MSG_QUOTA_SPENT = ("الصوت اتبعتلك. الحصة المجانية للتفريغ خلصت دلوقتي، وبترجع بالتدريج بعد ٢٤ ساعة "
-                   "من آخر استخدام. ابعتلي المحاضرة بعد كده وأنا هفرّغها.")
+MSG_QUOTA_SPENT = ("الصوت اتبعتلك. الحصة المجانية للتفريغ مستهلكة دلوقتي. {when}"
+                   "ابعتلي المحاضرة بعد كده وأنا هفرّغها.")
+MSG_WHEN = "أقرب وقت فيه مكان لمحاضرة زي دي {clock}."
 MSG_PARTIAL = ("الحصة المجانية خلصت وأنا في نص المحاضرة، فبعتلك الجزء اللي خلص لحد {upto}. "
-               "الباقي هكمله لما الحصة ترجع، ومش محتاج تبعت المحاضرة تاني.")
+               "مقدرتش أكمّل، ولو بعتلي المحاضرة تاني بعد ما الحصة ترجع هفرّغها من الأول.")
 MSG_ASR_QUOTA = ("الصوت اتبعتلك. التفريغ مش هيشتغل دلوقتي لأن حصة المجاني بتاعت النهاردة خلصت، "
                  "وبترجع بكرة. ابعتلي المحاضرة بكرة وأنا هفرّغها.")
+MSG_TOO_LONG = ("الصوت اتبعتلك. المحاضرة دي أطول من حصة يوم كامل، وحصة اليوم كفاية لحوالي "
+                "٣ ساعات ونص تفريغ. قسّمها جزئين وابعتلي كل جزء لوحده، وأنا هفرّغ كل جزء في يوم.")
 
 
 def _estimate(cf, acc):
@@ -157,20 +164,50 @@ def run(payload):
 
         cf, acc = os.environ.get("CF_API_TOKEN", ""), os.environ.get("CF_ACCOUNT_ID", "")
         need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE))
+        print("lecture needs", need, "neurons", flush=True)
+
+        # A lecture longer than a whole day's allowance can never finish, and
+        # refusing it forever would leave him with no way forward at all.
+        if need > NEURONS_PER_DAY:
+            bot.send_text(chat_id, MSG_TOO_LONG, reply_to)
+            return 0
+
+        # The gate answers two questions now, not one. The log of what past runs
+        # actually spent says whether this lecture will finish; the one-second
+        # ping below is the backstop for spend the log cannot see. The dashboard
+        # is only read when nothing has been measured yet.
+        entries = allowance.load()
+        fits, room = allowance.fits(entries, need)
+        left = allowance.left_now(entries, _estimate(cf, acc))
+        print("allowance left", None if left is None else round(left, 1),
+              "fits", fits, "room", room, flush=True)
+        if not fits:
+            pct = int(100 * (left or 0) / NEURONS_PER_DAY)
+            left_text = f"وفاضل {pct}% بس" if pct > 0 else "ومفيش منها فاضي دلوقتي"
+            when = (MSG_WHEN.format(clock=allowance.clock_ar(room)) + " ") if room else ""
+            bot.send_text(chat_id, MSG_QUOTA_SHORT.format(
+                need=int(100 * need / NEURONS_PER_DAY) + 1, left=left_text, when=when), reply_to)
+            print("refused before starting: it would not have finished", flush=True)
+            return 0
+
         capacity = _capacity(cf, acc, work)
         if capacity is False:
-            bot.send_text(chat_id, MSG_QUOTA_SPENT, reply_to)
+            # The log said there was room, the ping says there is none: spend the
+            # log cannot see. Say when the room comes back if the log can tell.
+            room = allowance.room_at(entries, need)
+            when = ""
+            if room and room > datetime.now(timezone.utc) + timedelta(minutes=5):
+                when = MSG_WHEN.format(clock=allowance.clock_ar(room)) + " "
+            bot.send_text(chat_id, MSG_QUOTA_SPENT.format(when=when), reply_to)
             return 0
         if capacity is None:
             bot.send_text(chat_id, MSG_QUOTA_UNKNOWN, reply_to)
+        elif left is None:
+            bot.send_text(chat_id, MSG_QUOTA_ROOM, reply_to)
         else:
-            estimate = _estimate(cf, acc)
-            if estimate is None or estimate < need:
-                bot.send_text(chat_id, MSG_QUOTA_ROOM, reply_to)
-            else:
-                pct = int(100 * estimate / NEURONS_PER_DAY)
-                print("allowance estimate", round(estimate, 1), "need", need, flush=True)
-                bot.send_text(chat_id, MSG_QUOTA_OK.format(pct=pct, need=int(100 * need / NEURONS_PER_DAY) + 1), reply_to)
+            pct = int(100 * left / NEURONS_PER_DAY)
+            bot.send_text(chat_id, MSG_QUOTA_OK.format(
+                pct=pct, need=int(100 * need / NEURONS_PER_DAY) + 1), reply_to)
 
         try:
             data = transcribe.lecture(src, work, cf, acc)
@@ -188,6 +225,10 @@ def run(payload):
             return 1
 
         paths = transcribe.write_outputs(data, os.path.join(work, "out"), work)
+        # What this lecture cost, written down before anything else can go wrong.
+        # The next run reads it to know whether another lecture fits today.
+        allowance.record(data.get("neurons") or 0, minutes=info["duration"] / 60,
+                         note="partial" if data.get("partial") else "complete")
         if data.get("partial"):
             covered = data["segments"][-1]["start"] if data["segments"] else 0
             caption = (f"تفريغ المحاضرة — الجزء الأول لحد {stamp(covered)} — "
