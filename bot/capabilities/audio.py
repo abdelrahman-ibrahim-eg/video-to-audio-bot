@@ -149,18 +149,42 @@ def _has_encoder(name):
     return name in out.stdout
 
 
-def _audio_ext():
-    """Opus in Ogg when the build has it, otherwise AAC in M4A."""
+def _audio_ext(has_cover=False):
+    """Opus in Ogg when the build has it, otherwise AAC in M4A.
+
+    A cover forces M4A: ffmpeg cannot write a picture into an Ogg file.
+    """
+    if has_cover:
+        return "m4a"
     return "ogg" if _has_encoder("libopus") else "m4a"
 
 
-def _to_audio(src, dst, duration):
-    """Speech-friendly mono audio, sized to stay under Telegram's 50 MB upload."""
+def _to_audio(src, dst, duration, title=None, cover=None):
+    """Speech-friendly mono audio, sized to stay under Telegram's 50 MB upload.
+
+    A cover image decides the container: an m4a carries a title and an embedded
+    picture, an ogg carries the title but ffmpeg cannot write a cover into ogg
+    at all, so asking for a cover means paying the m4a size.
+    """
     bitrate = "24k" if duration <= 3 * 3600 else ("16k" if duration <= 5 * 3600 else "12k")
-    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-ac", "1"]
+    if cover and not dst.endswith(".m4a"):
+        raise ValueError("a cover needs an m4a path")
+    args = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", src]
+    if cover:
+        # No -vn here: it would also drop the cover image. The audio map below
+        # already keeps the video stream out.
+        args += ["-i", cover, "-ac", "1"]
+    else:
+        args += ["-vn", "-ac", "1"]
     if dst.endswith(".ogg"):
         args += ["-c:a", "libopus", "-b:a", bitrate, "-vbr", "off", "-application", "voip"]
+    elif cover:
+        args += ["-map", "0:a", "-map", "1:v", "-c:a", "aac", "-b:a", "48k",
+                 "-c:v", "mjpeg", "-disposition:v", "attached_pic",
+                 "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"]
     else:
         args += ["-c:a", "aac", "-b:a", "48k"]
+    if title:
+        args += ["-metadata", f"title={title}", "-metadata", f"artist={title}"]
     subprocess.run(args + [dst], check=True)
     return duration
