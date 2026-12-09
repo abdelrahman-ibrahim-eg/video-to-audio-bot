@@ -158,6 +158,14 @@ def main():
         failures.append("splitting the transcript lost text")
     if any(len(p) > 7100 for p in parts):
         failures.append("a part is bigger than the size it was cut to")
+    # he reads the summary as a plain message and then hears it, so the model's
+    # formatting markers would show up as stars and hashes
+    dressed = "## عنوان\n**ACE inhibitors**:\n- يقفل الإنزيم\n* يقلل الـ aldosterone"
+    plain = summarize._plain(dressed)
+    if any(c in plain for c in "*#`"):
+        failures.append("formatting markers survived into the summary")
+    if "• يقفل الإنزيم" not in plain or "ACE inhibitors" not in plain:
+        failures.append("cleaning the summary lost its words or its bullets")
 
     logged = buf.getvalue()
     for leak in ("1000000001", "999999", "SECRETFILEID"):

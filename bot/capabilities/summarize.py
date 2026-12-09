@@ -72,6 +72,18 @@ def _strip(text):
     return text.strip()
 
 
+def _plain(text):
+    """The summary is read on a phone as a plain message and then read out
+    loud, so the formatting the model adds would show up as stars and hashes.
+    The markers come off and the bullets become a dot; the words stay."""
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", text or "")
+    text = text.replace("**", "").replace("__", "").replace("`", "")
+    text = re.sub(r"(?m)^\s*[-*\u2022]\s+", "\u2022 ", text)
+    text = re.sub(r"[ \t]+(?=\n)", "", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 def _call(messages, cf, acc, max_tokens):
     """One call. Returns (text, neurons)."""
     body = json.dumps({"messages": messages, "max_tokens": max_tokens,
@@ -99,7 +111,7 @@ def _call(messages, cf, acc, max_tokens):
     if not neurons:
         neurons = (usage.get("prompt_tokens") or 0) * IN_RATE + \
                   (usage.get("completion_tokens") or 0) * OUT_RATE
-    return _strip(text), float(neurons or 0)
+    return _plain(_strip(text)), float(neurons or 0)
 
 
 def _chunks(text, size=CHUNK):

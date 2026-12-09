@@ -24,6 +24,12 @@
    "neurons": 290.0,
    "minutes": 0,
    "note": "summariser model tests, measured per call"
+  },
+  {
+   "at": "2026-12-09T17:18:18Z",
+   "neurons": 400.0,
+   "minutes": 0,
+   "note": "summary tests: two-chunk merge and plain text"
   }
  ]
 }
