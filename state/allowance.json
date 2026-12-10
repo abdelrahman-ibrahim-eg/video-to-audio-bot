@@ -30,6 +30,12 @@
    "neurons": 400.0,
    "minutes": 0,
    "note": "summary tests: two-chunk merge and plain text"
+  },
+  {
+   "at": "2026-12-10T09:25:00Z",
+   "neurons": 225.3,
+   "minutes": 0,
+   "note": "summary proof run on a 12,000-character Arabic text, measured per call"
   }
  ]
 }
