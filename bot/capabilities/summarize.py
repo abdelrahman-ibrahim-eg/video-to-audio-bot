@@ -146,13 +146,15 @@ def summarize(data, cf, acc):
             got, spent = _call([{"role": "system", "content": SYSTEM},
                                 {"role": "user", "content": PART.format(i=i + 1, n=len(parts)) + "\n\n" + part}],
                                cf, acc, CHUNK_TOKENS)
-        except urllib.error.HTTPError as e:
-            message = _error_message(e)
-            print("summary part", i + 1, "http", e.code, message, flush=True)
-            if e.code in (429, 402) or "allocation" in message.lower():
-                partial = True
-                break
-            raise
+        except Exception as e:
+            # Whatever went wrong, the part's neurons are already spent and the
+            # parts before it still read: keep them and mark the summary short
+            # instead of throwing the whole answer away. The spend is returned
+            # either way, so the allowance gate still sees it.
+            why = _error_message(e) if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+            print("summary part", i + 1, "failed:", why, flush=True)
+            partial = True
+            break
         if got:
             summaries.append(got)
         neurons += spent
@@ -170,8 +172,9 @@ def summarize(data, cf, acc):
                                   {"role": "user", "content": MERGE + "\n\n" + joined}],
                                  cf, acc, MERGE_TOKENS)
             neurons += spent
-        except urllib.error.HTTPError as e:
-            print("summary merge http", e.code, _error_message(e), flush=True)
+        except Exception as e:
+            why = _error_message(e) if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+            print("summary merge failed:", why, flush=True)
             # No fold-up: the parts still read, one after the other.
             final = "\n\n".join(summaries)
             partial = True
@@ -185,7 +188,7 @@ def summarize(data, cf, acc):
             if shorter:
                 final = shorter
                 print("summary shortened to", len(final), "chars", flush=True)
-        except urllib.error.HTTPError as e:
+        except Exception as e:
             # Too long is a lesser problem than missing: keep what there is.
-            print("summary shorten http", e.code, flush=True)
+            print("summary shorten failed:", type(e).__name__, flush=True)
     return {"text": final, "neurons": round(neurons, 1), "chunks": done, "partial": partial}

@@ -3,8 +3,12 @@
 Run: python -m bot.selftest
 """
 import io
+import json
 import os
 import sys
+import tempfile
+import time
+import urllib.error
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 
@@ -139,8 +143,162 @@ def main():
             failures.append(f"the refusal message is missing {must!r}")
     if "{" in text or "}" in text:
         failures.append("a placeholder was left unfilled in the refusal message")
-    if "هكمله لما الحصة ترجع" in lec.MSG_PARTIAL:
+    if "هكمله لما الحصة ترجع" in lec.MSG_PARTIAL_QUOTA:
         failures.append("the partial message still promises a resume the bot cannot do")
+
+    # ---- what he is told when a run stops halfway ---------------------------
+    # Nothing may promise that the bot picks the lecture up again by itself: it
+    # never does, so the words say what arrived and what he can send next.
+    for name in dir(lec):
+        if name.startswith("MSG_") and isinstance(getattr(lec, name), str):
+            if "بكرة" in getattr(lec, name):
+                failures.append(f"{name} still says the allowance comes back tomorrow")
+    when_text = lec.MSG_WHEN.format(clock="٧ بالليل") + " "
+    halfway = [
+        lec.MSG_PARTIAL_QUOTA.format(upto="١:٢٠:٠٠", when=when_text),
+        lec.MSG_PARTIAL_TIME.format(upto="١:٢٠:٠٠", total="١:٢٦:٠٠"),
+        lec.MSG_PARTIAL_ERROR.format(upto="١:٢٠:٠٠", total="١:٢٦:٠٠"),
+        lec.MSG_ASR_QUOTA.format(when=when_text),
+        lec.MSG_TIME_NONE,
+        lec.MSG_TOO_LONG,
+    ]
+    for text in halfway:
+        if "{" in text or "}" in text:
+            failures.append(f"a placeholder was left unfilled: {text[:40]!r}")
+    if "١:٢٠:٠٠" not in halfway[0] or "١:٢٠:٠٠" not in halfway[1]:
+        failures.append("a partial message does not say where the transcript stops")
+    if "٧ بالليل" not in halfway[3]:
+        failures.append("the spent-allowance message gives no clock time")
+    # The ceiling he is told about has to be the one the code enforces and the
+    # one a day's allowance can actually pay for.
+    if lec.LECTURE_MAX_MIN * lec.NEURONS_PER_MINUTE + lec.SUMMARY_BUDGET > lec.NEURONS_PER_DAY:
+        failures.append("the stated ceiling needs more than a day's allowance")
+    if "٣ ساعات" not in lec.MSG_TOO_LONG:
+        failures.append("the too-long message does not state the real limit")
+
+    # The bot describes itself as what it does now, not as what it used to do.
+    from bot.capabilities import cover
+    help_text = poll.help_text([lec, cover])
+    for must in ("الصوت لوحده", "PDF", "ملخص مكتوب", "بصوت", "صورة"):
+        if must not in help_text:
+            failures.append(f"the help does not mention {must!r}")
+    for must in ("التفريغ", "الملخص"):
+        if must not in lec.ACK:
+            failures.append(f"the acknowledgement does not mention {must!r}")
+
+    # ---- a run that stops early keeps what it heard ------------------------
+    from bot.capabilities import transcribe
+    if not transcribe._time_up(time.time() - 1) or transcribe._time_up(time.time() + 60) \
+            or transcribe._time_up(None):
+        failures.append("the time budget check is wrong")
+
+    def fake_error(code, message):
+        body = io.BytesIO(json.dumps({"errors": [{"message": message}]}).encode())
+        return urllib.error.HTTPError("https://example.invalid", code, "x", {}, body)
+
+    if not transcribe._allowance_error(fake_error(429, "slow down")):
+        failures.append("a 429 was not read as a spent allowance")
+    if not transcribe._allowance_error(fake_error(400, "you have used up your daily free allocation")):
+        failures.append("the allocation message was not read as a spent allowance")
+    if transcribe._allowance_error(fake_error(500, "internal error")):
+        failures.append("a plain server error was read as a spent allowance")
+    if transcribe._allowance_error(RuntimeError("boom")):
+        failures.append("a non-HTTP failure was read as a spent allowance")
+
+    # The partial save, end to end over the transcriber's own loop: a run that
+    # stops at window three keeps the two windows it heard, and the neurons it
+    # spent come back with it so the gate can count them.
+    work = tempfile.mkdtemp()
+    open(os.path.join(work, "lecture.mp3"), "w").close()
+    state = {"n": 0, "raise": None}
+
+    def fake_transcribe(clip, cf, acc):
+        state["n"] += 1
+        if state["raise"] and state["n"] == 3:
+            raise state["raise"]
+        return {"transcription_info": {"language": "ar"},
+                "usage": {"neurons": 100.0},
+                "segments": [{"start": 1.0, "text": "جملة"},
+                             {"start": 2.0, "text": "جملة تانية"}]}
+
+    saved = (transcribe._duration, transcribe._pauses, transcribe.subprocess.run,
+             transcribe._transcribe)
+    transcribe._duration = lambda path: 800.0
+    transcribe._pauses = lambda path: []
+    transcribe.subprocess.run = lambda *a, **k: None
+    transcribe._transcribe = fake_transcribe
+    try:
+        with redirect_stdout(buf):
+            heard = transcribe.lecture("x.mp3", work, "", "")
+        state["n"], state["raise"] = 0, fake_error(429, "daily free allocation")
+        with redirect_stdout(buf):
+            quota = transcribe.lecture("x.mp3", work, "", "")
+        state["n"], state["raise"] = 0, RuntimeError("the connection dropped")
+        with redirect_stdout(buf):
+            broke = transcribe.lecture("x.mp3", work, "", "")
+        with redirect_stdout(buf):
+            late = transcribe.lecture("x.mp3", work, "", "", deadline=time.time() - 1)
+    finally:
+        (transcribe._duration, transcribe._pauses, transcribe.subprocess.run,
+         transcribe._transcribe) = saved
+    if heard["stop"] != "complete" or heard["partial"]:
+        failures.append(f"a run that heard everything was marked {heard['stop']!r}")
+    if quota["stop"] != "quota" or len(quota["segments"]) != 4 or abs(quota["neurons"] - 200) > 0.01:
+        failures.append(f"a spent allowance threw the work away: {quota['stop']!r} "
+                        f"{len(quota['segments'])} segments, {quota['neurons']} neurons")
+    if broke["stop"] != "error" or len(broke["segments"]) != 4:
+        failures.append(f"a dropped window threw the work away: {broke['stop']!r} "
+                        f"{len(broke['segments'])} segments")
+    if late["stop"] != "time" or late["segments"]:
+        failures.append(f"a run past its deadline did not stop: {late['stop']!r} "
+                        f"{len(late['segments'])} segments")
+
+    # The whole run, on a lecture that stops halfway: the spend is written down
+    # even though no complete transcript exists, and he is told what he got.
+    # This is the hole that made a spent run invisible to the next gate.
+    from bot.capabilities import lecture as L
+    log = os.path.join(tempfile.mkdtemp(), "allowance.json")
+    os.environ["ALLOWANCE_LOG"] = log
+    src = os.path.join(work, "in.mp4")
+    open(src, "w").close()
+
+    class RunBot(FakeBot):
+        mtproto = False
+
+        def download_file(self, *a, **k):
+            return src
+
+        def send_audio(self, *a, **k):
+            self.sent.append(("audio", a[1]))
+
+        def send_document(self, *a, **k):
+            self.sent.append(("document", a[1]))
+
+    saved = (L.Bot.from_env, L._info, L._to_audio, L._capacity,
+             L.transcribe.lecture, L.transcribe.write_outputs, L.summarize.summarize)
+    L.Bot.from_env = staticmethod(lambda: RunBot())
+    L._info = lambda path: {"media": True, "audio": True, "duration": 5160.0}
+    L._to_audio = lambda s, o, d: (open(o, "w").close() or 5160.0)
+    L._capacity = lambda cf, acc, w: None
+    L.transcribe.lecture = lambda src, work, cf, acc, **k: {
+        "duration": 5160.0, "partial": True, "stop": "quota", "neurons": 1904.1,
+        "segments": [{"start": 0.0, "text": "جملة"}, {"start": 3600.0, "text": "جملة"}]}
+    L.transcribe.write_outputs = lambda data, out, w, title=None: {"pdf": os.path.join(w, "t.pdf")}
+    L.summarize.summarize = lambda data, cf, acc: {"text": "", "neurons": 0, "chunks": 0,
+                                                   "partial": True}
+    try:
+        with redirect_stdout(buf):
+            code = L.run({"chat_id": "1", "message_id": 2, "file_id": "F", "file_size": 10,
+                          "file_name": "محاضرة.mp4"})
+    finally:
+        (L.Bot.from_env, L._info, L._to_audio, L._capacity,
+         L.transcribe.lecture, L.transcribe.write_outputs, L.summarize.summarize) = saved
+        os.environ.pop("ALLOWANCE_LOG", None)
+    entries = allowance.load(log)
+    if not entries or abs(entries[-1]["neurons"] - 1904.1) > 0.01 or entries[-1]["note"] != "quota":
+        failures.append(f"a lecture that stopped halfway did not record its spend: {entries}")
+    if code != 0:
+        failures.append(f"a half-delivered lecture returned {code} and would fire the failure notice")
 
     # ---- the summary --------------------------------------------------------
     from bot.capabilities import summarize
@@ -166,6 +324,22 @@ def main():
         failures.append("formatting markers survived into the summary")
     if "• يقفل الإنزيم" not in plain or "ACE inhibitors" not in plain:
         failures.append("cleaning the summary lost its words or its bullets")
+
+    # A summary that failed still spent neurons, and the gate reads that log.
+    log = os.path.join(tempfile.mkdtemp(), "allowance.json")
+    os.environ["ALLOWANCE_LOG"] = log
+    original = summarize.summarize
+    summarize.summarize = lambda data, cf, acc: {"text": "", "neurons": 77.0,
+                                                 "chunks": 0, "partial": True}
+    try:
+        with redirect_stdout(buf):
+            lec._deliver_summary(FakeBot(), 1, None, {"segments": [], "partial": True}, "", "", "/tmp")
+    finally:
+        summarize.summarize = original
+        os.environ.pop("ALLOWANCE_LOG", None)
+    entries = allowance.load(log)
+    if not entries or abs(entries[-1]["neurons"] - 77) > 0.01:
+        failures.append("a failed summary did not write down what it spent")
 
     logged = buf.getvalue()
     for leak in ("1000000001", "999999", "SECRETFILEID"):

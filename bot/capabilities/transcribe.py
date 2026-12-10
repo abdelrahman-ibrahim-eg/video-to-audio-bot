@@ -18,6 +18,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 
@@ -29,6 +30,11 @@ WINDOW = 240      # seconds of audio per call
 OVERLAP = 5       # extra seconds each window carries for context
 SILENCE = 25      # how far a cut may slide to land on a pause
 KEEP_EXTRA = set("\u2014\u2013\u2026\u2019\u2018\u201c\u201d")
+# The job itself is killed at sixty minutes. A window takes about forty-five
+# seconds, so this is how much transcribing fits with room left to build the PDF,
+# send it, summarise and speak: past it the run stops on purpose, keeps what it
+# heard, and says so, instead of dying at the wall with nothing saved.
+BUDGET = 40 * 60
 
 
 def clean(text):
@@ -95,6 +101,25 @@ def _plan(duration, pauses, limit):
     return starts
 
 
+def _allowance_error(e):
+    """True when a call failed because the free allowance is spent.
+
+    The service words it a few ways, and a 429 covers the rest. Anything else is
+    a real failure: it stops the run the same way, but it is reported as itself.
+    """
+    if not isinstance(e, urllib.error.HTTPError):
+        return False
+    if e.code in (429, 402):
+        return True
+    message = error_message(e).lower()
+    return "allocation" in message or "quota" in message
+
+
+def _time_up(deadline):
+    """True when there is no time left to start another window."""
+    return deadline is not None and time.time() > deadline
+
+
 def _transcribe(clip, cf, acc):
     audio = base64.b64encode(open(clip, "rb").read()).decode()
     body = json.dumps({"audio": audio}).encode()
@@ -105,9 +130,16 @@ def _transcribe(clip, cf, acc):
         return json.loads(r.read()).get("result") or {}
 
 
-def lecture(src, work, cf, acc, limit=0):
+def lecture(src, work, cf, acc, limit=0, deadline=None):
     """Whole recording -> segments with absolute timestamps, plus the numbers
-    worth knowing about the run. This is the one artifact every later step reads."""
+    worth knowing about the run. This is the one artifact every later step reads.
+
+    It stops early for three reasons and never throws the work away: the free
+    allowance ran out, the time budget ran out, or a window failed. Whichever it
+    was is returned as stop, so the caller can tell him what he got and what is
+    missing.
+    """
+    deadline = time.time() + BUDGET if deadline is None else deadline
     total = _duration(src)
     print("duration", round(total, 1), "s", flush=True)
 
@@ -120,23 +152,35 @@ def lecture(src, work, cf, acc, limit=0):
     print("windows", len(starts), flush=True)
 
     segments, langs, neurons, stray = [], [], 0, 0
-    partial, done = False, 0
+    stop, done = "complete", 0
     for i, start in enumerate(starts):
+        if _time_up(deadline):
+            print("time budget spent at window", i, "of", len(starts), flush=True)
+            stop = "time"
+            break
         length = min(WINDOW + OVERLAP, total - start)
         clip = os.path.join(work, f"part{i}.mp3")
-        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start:.2f}",
-                        "-t", f"{length:.2f}", "-i", audio, clip], check=True)
         try:
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{start:.2f}",
+                            "-t", f"{length:.2f}", "-i", audio, clip], check=True)
             res = _transcribe(clip, cf, acc)
         except urllib.error.HTTPError as e:
-            print("window", i, "http", e.code, error_message(e), flush=True)
-            if e.code in (429, 402) or "allocation" in body.lower():
+            message = error_message(e)
+            print("window", i, "http", e.code, message, flush=True)
+            if _allowance_error(e):
                 # Out of allowance halfway through. Keep what was heard and say
                 # so: a lecture in two parts beats a lecture thrown away.
                 print("allowance ran out at window", i, "of", len(starts), flush=True)
-                partial = True
-                break
-            raise
+                stop = "quota"
+            else:
+                stop = "error"
+            break
+        except Exception as e:
+            # A dropped connection, a bad clip, an answer that is not JSON: same
+            # rule as a spent allowance. What was heard is kept and sent.
+            print("window", i, "failed:", type(e).__name__, str(e)[:120], flush=True)
+            stop = "error"
+            break
         info = res.get("transcription_info") or {}
         langs.append(info.get("language"))
         neurons += (res.get("usage") or {}).get("neurons") or 0
@@ -170,8 +214,8 @@ def lecture(src, work, cf, acc, limit=0):
     print("segments", len(segments), "neurons", round(neurons, 1), "lang", language,
           "stray-script segments cleaned", stray, flush=True)
     return {"language": language, "duration": round(total, 1), "window": WINDOW, "overlap": OVERLAP,
-            "windows": len(starts), "windows_done": done, "partial": partial,
-            "neurons": round(neurons, 1), "stray": stray, "segments": segments}
+            "windows": len(starts), "windows_done": done, "partial": stop != "complete",
+            "stop": stop, "neurons": round(neurons, 1), "stray": stray, "segments": segments}
 
 
 def write_outputs(data, out_dir, work, title="تفريغ المحاضرة"):
@@ -188,8 +232,11 @@ def write_outputs(data, out_dir, work, title="تفريغ المحاضرة"):
     pdf_path = os.path.join(out_dir, "transcript.pdf")
     if data.get("partial"):
         covered = segments[-1]["start"] if segments else 0
+        why = {"quota": "الباقي لما الحصة المجانية ترجع.",
+               "time": "الباقي محتاج جلسة تانية.",
+               "error": "الباقي محتاج محاولة تانية."}.get(data.get("stop") or "quota", "")
         note = (f"الجزء الأول — لحد {stamp(covered)} من {stamp(data['duration'])} — "
-                f"{len(segments)} مقطع. الباقي لما الحصة المجانية ترجع.")
+                f"{len(segments)} مقطع. {why}")
     else:
         note = f"مدة المحاضرة {stamp(data['duration'])} — {len(segments)} مقطع"
     build_pdf(segments, pdf_path, work, title, note)

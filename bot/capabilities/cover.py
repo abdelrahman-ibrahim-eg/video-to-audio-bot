@@ -16,7 +16,6 @@ from bot.capabilities.audio import _to_audio
 from bot.telegram import Bot
 
 HELP = [
-    "عايز تسمّي الصوت وتحطله صورة؟ اعمل reply على رسالة الصوت بصورة، واكتب الاسم في وصف الصورة.",
     "لو بعت الصورة من غير اسم، هستخدم اسم الصوت اللي عنده.",
 ]
 

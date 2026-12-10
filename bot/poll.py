@@ -17,7 +17,9 @@ import time
 
 from bot.telegram import Bot
 
-CAPABILITIES = ["cover", "lecture"]
+# Order matters only for the help text: the lecture line lists what a lecture
+# brings back, and the cover line is the last thing in that list.
+CAPABILITIES = ["lecture", "cover"]
 
 
 def owner_chat():

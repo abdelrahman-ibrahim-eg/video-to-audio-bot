@@ -20,13 +20,18 @@ from bot.capabilities.audio import MSG_BIG, MSG_FAIL, MSG_LINK_FAIL, MSG_NO_AUDI
 from bot.telegram import Bot
 
 HELP = [
-    "ابعتلي فيديو المحاضرة وأنا هرجّعلك حاجتين: الصوت لوحده تسمعه، وتفريغ المحاضرة في ملف PDF.",
+    "ابعتلي فيديو المحاضرة، وأنا هرجّعلك:",
+    "• الصوت لوحده تسمعه،",
+    "• تفريغ المحاضرة كامل في ملف PDF،",
+    "• ملخص مكتوب تقراه في دقيقة،",
+    "• نفس الملخص بصوت تسمعه وإنت ماشي،",
+    "• وصورة واسم على الصوت لو عايز: اعمل reply على رسالة الصوت بصورة.",
     "",
     "• حوّل الفيديو من الجاليري وابعته هنا زي أي فيديو.",
     "• التفريغ بياخد وقت على حسب طول المحاضرة، والصوت بييجي الأول.",
 ]
 
-ACK = "استلمت المحاضرة. هبعتلك الصوت الأول، وبعدين ملف التفريغ لما يخلص."
+ACK = "استلمت المحاضرة. هبعتلك الصوت الأول، وبعده التفريغ والملخص مكتوب وبصوت."
 MSG_ASR_FAIL = ("الصوت اتبعتلك تمام، بس التفريغ وقع في النص. جرّب تبعت المحاضرة تاني، "
                 "ولو حصل نفس الحاجة قوللي.")
 NEURONS_PER_DAY = 10000
@@ -48,10 +53,25 @@ MSG_QUOTA_ROOM = "الحصة المجانية فيها مكان للمحاضرة
 MSG_QUOTA_SPENT = ("الصوت اتبعتلك. الحصة المجانية للتفريغ مستهلكة دلوقتي. {when}"
                    "ابعتلي المحاضرة بعد كده وأنا هفرّغها.")
 MSG_WHEN = "أقرب وقت فيه مكان لمحاضرة زي دي {clock}."
-MSG_PARTIAL = ("الحصة المجانية خلصت وأنا في نص المحاضرة، فبعتلك الجزء اللي خلص لحد {upto}. "
-               "مقدرتش أكمّل، ولو بعتلي المحاضرة تاني بعد ما الحصة ترجع هفرّغها من الأول.")
-MSG_ASR_QUOTA = ("الصوت اتبعتلك. التفريغ مش هيشتغل دلوقتي لأن حصة المجاني بتاعت النهاردة خلصت، "
-                 "وبترجع بكرة. ابعتلي المحاضرة بكرة وأنا هفرّغها.")
+# Two walls, and the message below has to be true about both: the job is killed
+# at sixty minutes, and a day's allowance only covers about three hours. Past
+# either one the lecture can never finish, so it is refused up front.
+LECTURE_MAX_MIN = 180
+MSG_TOO_LONG = ("الصوت اتبعتلك. المحاضرة دي أطول من اللي أقدر أفرّغه في مرة واحدة، "
+                "وأقصى حاجة بتفرّغها حوالي ٣ ساعات. قسّمها جزئين وابعتلي كل جزء لوحده.")
+# Three ways a run can stop halfway, each said plainly: what arrived, where it
+# stopped, and what he can do next. Never a promise that something will resume
+# by itself, because nothing does.
+MSG_PARTIAL_QUOTA = ("الحصة المجانية للتفريغ خلصت وأنا في نص المحاضرة، فبعتلك الجزء اللي خلص لحد {upto}. "
+                     "{when}ابعتلي المحاضرة تاني بعد كده وأنا هفرّغها من الأول.")
+MSG_PARTIAL_TIME = ("الجلسة وصلت لآخر وقت مسموح لي وأنا في نص المحاضرة، فبعتلك الجزء اللي خلص لحد {upto} "
+                    "من {total}. ابعتلي الباقي في رسالة لوحده وأنا هفرّغه.")
+MSG_PARTIAL_ERROR = ("حصلت مشكلة وأنا بفرّغ، فبعتلك الجزء اللي خلص لحد {upto} من {total}. "
+                     "جرّب تبعت المحاضرة تاني وأنا هكمّل.")
+MSG_ASR_QUOTA = ("الصوت اتبعتلك. حصة التفريغ المجانية خلصت قبل ما أبدأ أفرّغ. {when}"
+                 "ابعتلي المحاضرة بعد كده وأنا هفرّغها.")
+MSG_TIME_NONE = ("الصوت اتبعتلك. الوقت المسموح للجلسة خلص قبل ما أبدأ أفرّغ لأن المحاضرة طويلة. "
+                 "قسّمها جزئين وابعتلي كل جزء لوحده.")
 MSG_NO_SUMMARY = ("التفريغ اتبعتلك، بس الملخص وقع في النص. جرّب تبعت المحاضرة تاني، "
                   "ولو كررت نفس الحاجة قوللي.")
 MSG_NO_SPOKEN = "النسخة الصوتية من الملخص مش متاحة دلوقتي، والملخص مكتوب فوق."
@@ -63,8 +83,6 @@ MSG_PAUSED = ("استلمت المحاضرة والصوت اهو معاك. ال�
 # speech into it. While that is being closed, a real lecture must not start.
 # Flip to False only when the fix is on main.
 LECTURES_PAUSED = False
-MSG_TOO_LONG = ("الصوت اتبعتلك. المحاضرة دي أطول من حصة يوم كامل، وحصة اليوم كفاية لحوالي "
-                "٣ ساعات ونص تفريغ. قسّمها جزئين وابعتلي كل جزء لوحده، وأنا هفرّغ كل جزء في يوم.")
 
 
 def _estimate(cf, acc):
@@ -227,8 +245,9 @@ def run(payload):
 
         # A lecture longer than a whole day's allowance can never finish, and
         # refusing it forever would leave him with no way forward at all.
-        if need > NEURONS_PER_DAY:
+        if need > NEURONS_PER_DAY or info["duration"] > LECTURE_MAX_MIN * 60:
             bot.send_text(chat_id, MSG_TOO_LONG, reply_to)
+            print("refused: longer than one session can transcribe", flush=True)
             return 0
 
         # The gate answers two questions now, not one. The log of what past runs
@@ -270,35 +289,56 @@ def run(payload):
 
         try:
             data = transcribe.lecture(src, work, cf, acc)
-        except urllib.error.HTTPError as e:
-            message = transcribe.error_message(e)
-            print("transcription failed:", e.code, message, flush=True)
-            quota = e.code in (429, 402) or "quota" in message.lower() or "capacity" in message.lower()
-            bot.send_text(chat_id, MSG_ASR_QUOTA if quota else MSG_ASR_FAIL, reply_to)
-            # A spent allowance is not a crash: he has been told, so do not also
-            # fire the failure notice and say the same thing twice.
-            return 0 if quota else 1
         except Exception as e:
             print("transcription failed:", type(e).__name__, str(e)[:200], flush=True)
             bot.send_text(chat_id, MSG_ASR_FAIL, reply_to)
             return 1
 
+        stop = data.get("stop") or "complete"
+        neurons = data.get("neurons") or 0
+        # What this lecture cost is written down whatever the outcome. A run that
+        # stops halfway still spent his allowance, and a gate that cannot see that
+        # spend starts the next lecture on a promise it cannot keep.
+        allowance.record(neurons, minutes=info["duration"] / 60, note=stop)
+        if neurons:
+            print("lecture cost", neurons, "neurons,", stop, flush=True)
+
+        if not data.get("segments"):
+            # Nothing was heard, so there is no PDF to build: say which half
+            # failed and, when the log can tell, when the room comes back.
+            if stop == "quota":
+                room = allowance.room_at(allowance.load(), need)
+                when = (MSG_WHEN.format(clock=allowance.clock_ar(room)) + " ") if room else ""
+                bot.send_text(chat_id, MSG_ASR_QUOTA.format(when=when), reply_to)
+                return 0
+            if stop == "time":
+                bot.send_text(chat_id, MSG_TIME_NONE, reply_to)
+                return 0
+            bot.send_text(chat_id, MSG_ASR_FAIL, reply_to)
+            return 1
+
         paths = transcribe.write_outputs(data, os.path.join(work, "out"), work)
-        # What this lecture cost, written down before anything else can go wrong.
-        # The next run reads it to know whether another lecture fits today.
-        allowance.record(data.get("neurons") or 0, minutes=info["duration"] / 60,
-                         note="partial" if data.get("partial") else "complete")
-        if data.get("partial"):
-            covered = data["segments"][-1]["start"] if data["segments"] else 0
+        if stop != "complete":
+            covered = data["segments"][-1]["start"]
             caption = (f"تفريغ المحاضرة — الجزء الأول لحد {stamp(covered)} — "
                        f"{len(data['segments'])} مقطع")
-            bot.send_text(chat_id, MSG_PARTIAL.format(upto=stamp(covered)), reply_to)
+            if stop == "quota":
+                room = allowance.room_at(allowance.load(), need)
+                when = (MSG_WHEN.format(clock=allowance.clock_ar(room)) + " ") if room else ""
+                note = MSG_PARTIAL_QUOTA.format(upto=stamp(covered), when=when)
+            elif stop == "time":
+                note = MSG_PARTIAL_TIME.format(upto=stamp(covered), total=stamp(data["duration"]))
+            else:
+                note = MSG_PARTIAL_ERROR.format(upto=stamp(covered), total=stamp(data["duration"]))
+            bot.send_text(chat_id, note, reply_to)
         else:
             caption = f"تفريغ المحاضرة — {stamp(data['duration'])} — {len(data['segments'])} مقطع"
         bot.send_document(chat_id, paths["pdf"], caption, reply_to)
-        print("transcript sent", "partial" if data.get("partial") else "complete", flush=True)
+        print("transcript sent", stop, flush=True)
 
         _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work)
+        # A partial transcript that arrived is a delivered half, and the failure
+        # notice would say "something went wrong" over work that did not go wrong.
         return 0
     except Exception as e:
         msg = repr(e)
