@@ -325,6 +325,20 @@ def main():
     if "• يقفل الإنزيم" not in plain or "ACE inhibitors" not in plain:
         failures.append("cleaning the summary lost its words or its bullets")
 
+    # The same bullet twice, one of them cut short: that is what the first real
+    # fold-up produced, and he would see it in the first message he reads.
+    twice = ("• فرط ضغط الدم الثانوي: أمراض الكلى، الغدد الصماء.\n"
+             "• فرط ضغط الدم الثانوي: أمراض الكلى، الغدد الصماء، السمنة، متلازمة كوشينغ.\n"
+             "• علاج: حمية وعلاج دوائي.\n"
+             "• علاج: حمية وعلاج دوائي.\n")
+    once = summarize._dedupe(twice)
+    if once.count("فرط ضغط الدم الثانوي") != 1:
+        failures.append(f"a repeated heading survived: {once!r}")
+    if "متلازمة كوشينغ" not in once:
+        failures.append("deduplicating kept the shorter of two lines about the same heading")
+    if once.count("علاج:") != 1:
+        failures.append("an identical bullet survived")
+
     # A summary that failed still spent neurons, and the gate reads that log.
     log = os.path.join(tempfile.mkdtemp(), "allowance.json")
     os.environ["ALLOWANCE_LOG"] = log

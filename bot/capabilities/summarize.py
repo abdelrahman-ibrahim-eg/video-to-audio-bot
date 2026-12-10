@@ -84,6 +84,48 @@ def _plain(text):
     return text.strip()
 
 
+def _norm(text):
+    """The same words in the shapes Arabic writes them in, for comparing lines."""
+    text = re.sub(r"[\u0640\u064B-\u0652]", "", text or "")
+    for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي"), ("ة", "ه")):
+        text = text.replace(a, b)
+    text = re.sub(r"[^\w\s]", " ", text)
+    return " ".join(text.lower().split())
+
+
+def _dedupe(text):
+    """One point, once.
+
+    The fold-up step repeats itself: the same heading comes back with a shorter
+    tail, which is exactly what he saw in the first real run (the same bullet
+    twice, one of them cut short). A summary that says a thing twice reads as a
+    machine that was not paying attention, so identical lines go, and when a
+    heading comes back the fullest line under it is the one that stays.
+    """
+    kept, seen = [], set()
+    for line in (text or "").split("\n"):
+        key = _norm(line)
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        kept.append(line)
+    best = {}
+    for i, line in enumerate(kept):
+        if ":" not in line:
+            continue
+        head = _norm(line.partition(":")[0])
+        if head and (head not in best or len(_norm(line)) > len(_norm(kept[best[head]]))):
+            best[head] = i
+    out = []
+    for i, line in enumerate(kept):
+        head = _norm(line.partition(":")[0]) if ":" in line else ""
+        if head and best.get(head) != i:
+            continue
+        out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
 def _call(messages, cf, acc, max_tokens):
     """One call. Returns (text, neurons)."""
     body = json.dumps({"messages": messages, "max_tokens": max_tokens,
@@ -179,6 +221,9 @@ def summarize(data, cf, acc):
             final = "\n\n".join(summaries)
             partial = True
     final = final.strip()
+    # The parts and the fold-up can both repeat a point; it goes before the
+    # length is judged, so the answer he reads is one clean list.
+    final = _dedupe(final)
     if len(final) > HARD_CHARS:
         try:
             shorter, spent = _call([{"role": "system", "content": SYSTEM},
