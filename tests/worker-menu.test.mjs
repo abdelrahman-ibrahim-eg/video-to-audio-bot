@@ -17,7 +17,7 @@ const tg = async (update, secret='fixture') => worker.fetch(new Request('https:/
   method:'POST', headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify(update),
 }),env);
 const tap = (data, message, from=owner) => tg({callback_query:{id:'cb',data,message,from}});
-const label = ['تفريغ PDF','تلخيص مكتوب','تلخيص صوتي','أوديو بس'];
+const label = ['تفريغ في ملف','تلخيص مكتوب','تلخيص صوتي','أوديو بس'];
 const menu = (id, msg, output) => ({message_id:id, chat, from:bot, text:output.text, reply_to_message:msg});
 const uploaded = (id, kind, reply) => msg(id, {[kind]:{file_id:`file-${id}`,file_size:100}, ...(reply?{reply_to_message:reply}:{})});
 const latest = method => calls.findLast(c=>c.method===method);
