@@ -1,0 +1,33 @@
+name: Synthetic lecture dry run
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  dry-lecture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet imageio-ffmpeg reportlab arabic-reshaper python-bidi edge-tts
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/bin/ffmpeg"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run production lecture code with a synthetic fixture and recorder
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: python tests/lecture_fixture/run.py
+      - name: Keep synthetic output only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-lecture-results
+          path: ${{ runner.temp }}/synthetic-lecture-results/
+          if-no-files-found: warn
+          retention-days: 1
