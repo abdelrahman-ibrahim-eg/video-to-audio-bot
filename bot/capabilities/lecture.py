@@ -150,7 +150,7 @@ def _capacity(cf, acc, work):
 
 
 def match(msg):
-    for key in ("video", "video_note", "animation", "audio", "document"):
+    for key in ("video", "video_note", "animation", "audio", "voice", "document"):
         f = msg.get(key)
         if not f or not f.get("file_id"):
             continue
@@ -169,7 +169,7 @@ def ack():
     return ACK
 
 
-def _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work):
+def _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work, mode="all"):
     """The written summary, then the same summary spoken.
 
     Each half is tried on its own, so neither can take the transcript down with
@@ -180,34 +180,40 @@ def _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work):
         result = summarize.summarize(data, cf, acc)
     except Exception as e:
         print("summary failed:", type(e).__name__, str(e)[:200], flush=True)
-        bot.send_text(chat_id, MSG_NO_SUMMARY, reply_to)
+        bot.send_text(chat_id, MSG_NO_SUMMARY if mode == "all" else "مقدرتش أعمل الملخص دلوقتي. جرّب الزر تاني.", reply_to)
         return
     text = (result.get("text") or "").strip()
     if result.get("neurons"):
         allowance.record(result["neurons"], note="summary")
         print("summary cost", result["neurons"], "neurons", flush=True)
     if not text:
-        bot.send_text(chat_id, MSG_NO_SUMMARY, reply_to)
+        bot.send_text(chat_id, MSG_NO_SUMMARY if mode == "all" else "مقدرتش أعمل الملخص دلوقتي. جرّب الزر تاني.", reply_to)
         return
-    note = MSG_SUMMARY_PARTIAL if data.get("partial") else ""
-    if len(text) <= 3500:
+    note = "الملخص ده للجزء اللي خلص بس." if data.get("partial") or result.get("partial") else ""
+    if mode != "spoken" and len(text) <= 3500:
         bot.send_text(chat_id, (note + "\n\n" + text) if note else text, reply_to)
         print("summary sent as a message", len(text), "chars", flush=True)
-    else:
+    elif mode != "spoken":
         path = os.path.join(work, "summary.pdf")
         paragraphs = [{"start": 0, "text": line} for line in text.split("\n") if line.strip()]
         build_pdf(paragraphs, path, work, SUMMARY_TITLE, note or None, every=10 ** 6)
         bot.send_document(chat_id, path, SUMMARY_TITLE, reply_to)
         print("summary sent as a pdf", len(text), "chars", flush=True)
+    if mode == "summary":
+        return
     try:
-        spoken, seconds = voice.speak(text, work)
+        spoken, seconds = voice.speak((note + " " + text) if mode == "spoken" and note else text, work)
         bot.send_audio(chat_id, spoken, SUMMARY_TITLE, seconds, reply_to)
     except Exception as e:
         print("spoken version failed:", type(e).__name__, str(e)[:160], flush=True)
-        bot.send_text(chat_id, MSG_NO_SPOKEN, reply_to)
+        bot.send_text(chat_id, MSG_NO_SPOKEN if mode == "all" else "مقدرتش أطلع الملخص بصوت. جرّب الزر تاني أو اختار تلخيص مكتوب.", reply_to)
 
 
 def run(payload):
+    mode = payload.get("mode", "all")
+    if mode not in ("all", "pdf", "summary", "spoken", "audio"):
+        return 2
+    legacy = mode == "all"
     bot = Bot.from_env()
     chat_id = int(payload["chat_id"])
     reply_to = payload.get("message_id")
@@ -229,24 +235,32 @@ def run(payload):
             bot.send_text(chat_id, MSG_NO_AUDIO, reply_to)
             return 0
 
-        out = os.path.join(work, "out.ogg")
-        duration = _to_audio(src, out, info["duration"])
-        bot.send_audio(chat_id, out, title, duration, reply_to)
-        print("audio sent", os.path.getsize(out), "bytes", int(duration), "s", flush=True)
+        if legacy or mode == "audio":
+            out = os.path.join(work, "out.ogg")
+            duration = _to_audio(src, out, info["duration"])
+            bot.send_audio(chat_id, out, title, duration, reply_to)
+            print("audio sent", os.path.getsize(out), "bytes", int(duration), "s", flush=True)
+        if mode == "audio":
+            return 0
+
+        def tell(text):
+            if not legacy:
+                text = text.removeprefix("الصوت اتبعتلك. ").removeprefix("الصوت اتبعتلك تمام، بس ")
+            bot.send_text(chat_id, text, reply_to)
 
         if LECTURES_PAUSED:
-            bot.send_text(chat_id, MSG_PAUSED, reply_to)
+            bot.send_text(chat_id, MSG_PAUSED if legacy else "التفريغ والتلخيص واقفين شوية دلوقتي.", reply_to)
             print("paused: the transcript path is closed while the log leak is fixed", flush=True)
             return 0
 
         cf, acc = os.environ.get("CF_API_TOKEN", ""), os.environ.get("CF_ACCOUNT_ID", "")
-        need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE)) + SUMMARY_BUDGET
+        need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE)) + (0 if mode == "pdf" else SUMMARY_BUDGET)
         print("lecture needs", need, "neurons", flush=True)
 
         # A lecture longer than a whole day's allowance can never finish, and
         # refusing it forever would leave him with no way forward at all.
         if need > NEURONS_PER_DAY or info["duration"] > LECTURE_MAX_MIN * 60:
-            bot.send_text(chat_id, MSG_TOO_LONG, reply_to)
+            tell(MSG_TOO_LONG)
             print("refused: longer than one session can transcribe", flush=True)
             return 0
 
@@ -263,8 +277,8 @@ def run(payload):
             pct = int(100 * (left or 0) / NEURONS_PER_DAY)
             left_text = f"وفاضل {pct}% بس" if pct > 0 else "ومفيش منها فاضي دلوقتي"
             when = (MSG_WHEN.format(clock=allowance.clock_ar(room)) + " ") if room else ""
-            bot.send_text(chat_id, MSG_QUOTA_SHORT.format(
-                need=int(100 * need / NEURONS_PER_DAY) + 1, left=left_text, when=when), reply_to)
+            tell(MSG_QUOTA_SHORT.format(
+                need=int(100 * need / NEURONS_PER_DAY) + 1, left=left_text, when=when))
             print("refused before starting: it would not have finished", flush=True)
             return 0
 
@@ -276,7 +290,7 @@ def run(payload):
             when = ""
             if room and room > datetime.now(timezone.utc) + timedelta(minutes=5):
                 when = MSG_WHEN.format(clock=allowance.clock_ar(room)) + " "
-            bot.send_text(chat_id, MSG_QUOTA_SPENT.format(when=when), reply_to)
+            tell(MSG_QUOTA_SPENT.format(when=when))
             return 0
         if capacity is None:
             bot.send_text(chat_id, MSG_QUOTA_UNKNOWN, reply_to)
@@ -291,7 +305,7 @@ def run(payload):
             data = transcribe.lecture(src, work, cf, acc)
         except Exception as e:
             print("transcription failed:", type(e).__name__, str(e)[:200], flush=True)
-            bot.send_text(chat_id, MSG_ASR_FAIL, reply_to)
+            tell(MSG_ASR_FAIL)
             return 1
 
         stop = data.get("stop") or "complete"
@@ -309,13 +323,17 @@ def run(payload):
             if stop == "quota":
                 room = allowance.room_at(allowance.load(), need)
                 when = (MSG_WHEN.format(clock=allowance.clock_ar(room)) + " ") if room else ""
-                bot.send_text(chat_id, MSG_ASR_QUOTA.format(when=when), reply_to)
+                tell(MSG_ASR_QUOTA.format(when=when))
                 return 0
             if stop == "time":
-                bot.send_text(chat_id, MSG_TIME_NONE, reply_to)
+                tell(MSG_TIME_NONE)
                 return 0
-            bot.send_text(chat_id, MSG_ASR_FAIL, reply_to)
+            tell(MSG_ASR_FAIL)
             return 1
+
+        if mode in ("summary", "spoken"):
+            _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work, mode=mode)
+            return 0
 
         paths = transcribe.write_outputs(data, os.path.join(work, "out"), work)
         if stop != "complete":
@@ -336,7 +354,8 @@ def run(payload):
         bot.send_document(chat_id, paths["pdf"], caption, reply_to)
         print("transcript sent", stop, flush=True)
 
-        _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work)
+        if legacy:
+            _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work)
         # A partial transcript that arrived is a delivered half, and the failure
         # notice would say "something went wrong" over work that did not go wrong.
         return 0

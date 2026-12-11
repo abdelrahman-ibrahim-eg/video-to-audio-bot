@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const src = readFileSync(new URL('../bot/worker.js', import.meta.url), 'utf8');
+const {default: worker} = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
+const env = {OWNER_CHAT_ID: '123', BOT_TOKEN: '456:fake', TG_SECRET: 'fixture', REPO: 'mock/mock', GH_TOKEN: 'fake'};
+const calls = [];
+let ghStatus = 204;
+globalThis.fetch = async (url, opts) => {
+  const method = new URL(url).pathname.split('/').at(-1);
+  calls.push({method, ...JSON.parse(opts.body)});
+  if (method === 'dispatches') return new Response(null, {status: ghStatus});
+  return Response.json({ok: true});
+};
+const owner = {id:123}, chat = {id:123}, bot = {id:456,is_bot:true};
+const msg = (id, rest={}) => ({message_id:id, from:owner, chat, ...rest});
+const tg = async (update, secret='fixture') => worker.fetch(new Request('https://mock.example/telegram', {
+  method:'POST', headers:{'X-Telegram-Bot-Api-Secret-Token':secret},body:JSON.stringify(update),
+}),env);
+const tap = (data, message, from=owner) => tg({callback_query:{id:'cb',data,message,from}});
+const label = ['تفريغ PDF','تلخيص مكتوب','تلخيص صوتي','أوديو بس'];
+const menu = (id, msg, output) => ({message_id:id, chat, from:bot, text:output.text, reply_to_message:msg});
+const uploaded = (id, kind, reply) => msg(id, {[kind]:{file_id:`file-${id}`,file_size:100}, ...(reply?{reply_to_message:reply}:{})});
+const latest = method => calls.findLast(c=>c.method===method);
+const dispatches = () => calls.filter(c=>c.method==='dispatches');
+assert.equal((await tg({message:msg(1,{text:'/start'})},'wrong')).status,403);
+await tg({message:msg(1,{from:{id:987},text:'/start'})});
+assert.equal(calls.length,0);
+await tg({message:msg(1,{text:'/start'})});
+const home = latest('sendMessage');
+assert.deepEqual(home.reply_markup.inline_keyboard.flat().map(x=>x.text),label);
+assert.equal(home.reply_markup.inline_keyboard.length,2);
+for (const btn of home.reply_markup.inline_keyboard.flat()) assert.ok(Buffer.byteLength(btn.callback_data)<=64);
+assert.equal(dispatches().length,0);
+await tap('menu:spoken',menu(10,msg(1),home));
+const prompt = latest('sendMessage');
+assert.equal(prompt.reply_markup.force_reply,true);
+assert.match(prompt.text,/تلخيص صوتي/);
+await tg({message:uploaded(2,'voice',menu(11,msg(1),prompt))});
+assert.equal(dispatches().length,1);
+assert.equal(dispatches()[0].client_payload.mode,'spoken');
+const first=uploaded(3,'audio'); await tg({message:first});
+const firstMenu = menu(13,first,latest('sendMessage'));
+assert.equal(dispatches().length,1);
+const next=uploaded(4,'video'); await tg({message:next});
+assert.equal(dispatches().length,1);
+await tap('file:3:pdf',firstMenu,{id:999});
+await tap('file:4:pdf',firstMenu);
+assert.equal(dispatches().length,1);
+for (const mode of ['pdf','summary','audio']) {
+  await tap('file:3:'+mode, firstMenu);
+  assert.equal(latest('dispatches').client_payload.mode,mode);
+  assert.equal(latest('dispatches').client_payload.file_id,'file-3');
+  assert.equal(latest('dispatches').client_payload.message_id,3);
+}
+assert.equal(dispatches().length,4);
+await tap('file:3:unknown',firstMenu);
+await tap('file:3:pdf',{...firstMenu,reply_to_message:undefined});
+assert.equal(dispatches().length,4);
+ghStatus=503; await tap('file:3:audio', firstMenu);
+assert.match(latest('answerCallbackQuery').text,/مقدرتش أبدأ/);
+ghStatus=204;
+await tg({message:msg(5,{text:'نعم'})});
+assert.deepEqual(latest('sendMessage').reply_markup.inline_keyboard.flat().map(x=>x.text),label);
+await tg({message:msg(6,{photo:[{file_id:'art'}],reply_to_message:msg(2,{from:bot,audio:{file_id:'f'}})})});
+assert.equal(latest('dispatches').client_payload.capability,'handle_update');
+console.log('PASS: menu both orders, force reply, old-file binding, voice, owner gate, failed queue and cover');

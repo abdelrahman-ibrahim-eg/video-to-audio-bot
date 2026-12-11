@@ -48,7 +48,7 @@ echo -n "health: "; curl -sS "https://$NAME.$SUB.workers.dev/health" || true; ec
 
 curl -sS -X POST "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
   -H "Content-Type: application/json" \
-  -d "{\"url\":\"$URL\",\"secret_token\":\"$TG_SECRET\",\"allowed_updates\":[\"message\",\"edited_message\"]}" \
+  -d "{\"url\":\"$URL\",\"secret_token\":\"$TG_SECRET\",\"allowed_updates\":[\"message\",\"callback_query\"]}" \
   | jq -r '"setWebhook ok: " + (.ok|tostring) + " " + (.description // "")'
 
 curl -sS "https://api.telegram.org/bot$BOT_TOKEN/getWebhookInfo" \
