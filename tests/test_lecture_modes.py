@@ -40,13 +40,13 @@ class Modes(unittest.TestCase):
 
     def test_summary(self):
         b, capacity, asr, summaries, voice = self.run_mode('summary')
-        asr.assert_called_once(); summaries.assert_called_once()
-        self.assertEqual(b.send_text.call_args.args[1], 'ملخص للتجربة')
+        asr.assert_called_once(); summaries.assert_not_called()
+        self.assertIn('خريطة للمذاكرة', b.send_text.call_args.args[1])
         for fn in (b.send_document,b.send_audio,voice): fn.assert_not_called()
 
     def test_spoken(self):
         b, capacity, asr, summaries, voice = self.run_mode('spoken')
-        asr.assert_called_once(); summaries.assert_called_once(); voice.assert_called_once()
+        asr.assert_called_once(); summaries.assert_not_called(); voice.assert_called_once()
         b.send_audio.assert_called_once(); b.send_document.assert_not_called()
         self.assertNotIn('ملخص للتجربة', [x.args[1] for x in b.send_text.call_args_list])
 

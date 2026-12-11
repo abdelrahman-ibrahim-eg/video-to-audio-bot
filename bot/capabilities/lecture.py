@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from bot import allowance
 from bot.arabic_pdf import build_pdf, stamp
-from bot.capabilities import summarize, transcribe, voice
+from bot.capabilities import drug_names, summarize, transcribe, voice
 from bot.capabilities.audio import MSG_BIG, MSG_FAIL, MSG_LINK_FAIL, MSG_NO_AUDIO, _info, _to_audio
 from bot.telegram import Bot
 
@@ -176,20 +176,9 @@ def _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work, mode="all"):
     it: a failure is one plain line, never a dead run and never a promise of
     something that did not arrive.
     """
-    try:
-        result = summarize.summarize(data, cf, acc)
-    except Exception as e:
-        print("summary failed:", type(e).__name__, str(e)[:200], flush=True)
-        bot.send_text(chat_id, MSG_NO_SUMMARY if mode == "all" else "مقدرتش أعمل الملخص دلوقتي. جرّب الزر تاني.", reply_to)
-        return
-    text = (result.get("text") or "").strip()
-    if result.get("neurons"):
-        allowance.record(result["neurons"], note="summary")
-        print("summary cost", result["neurons"], "neurons", flush=True)
-    if not text:
-        bot.send_text(chat_id, MSG_NO_SUMMARY if mode == "all" else "مقدرتش أعمل الملخص دلوقتي. جرّب الزر تاني.", reply_to)
-        return
-    note = "الملخص ده للجزء اللي خلص بس." if data.get("partial") or result.get("partial") else ""
+    _, records = drug_names.annotate(data)
+    text = drug_names.study_index(data, records)
+    note = "الملخص ده للجزء اللي خلص بس." if data.get("partial") else ""
     if mode != "spoken" and len(text) <= 3500:
         bot.send_text(chat_id, (note + "\n\n" + text) if note else text, reply_to)
         print("summary sent as a message", len(text), "chars", flush=True)
@@ -254,7 +243,7 @@ def run(payload):
             return 0
 
         cf, acc = os.environ.get("CF_API_TOKEN", ""), os.environ.get("CF_ACCOUNT_ID", "")
-        need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE)) + (0 if mode == "pdf" else SUMMARY_BUDGET)
+        need = max(1, int(info["duration"] / 60 * NEURONS_PER_MINUTE))
         print("lecture needs", need, "neurons", flush=True)
 
         # A lecture longer than a whole day's allowance can never finish, and
@@ -335,7 +324,8 @@ def run(payload):
             _deliver_summary(bot, chat_id, reply_to, data, cf, acc, work, mode=mode)
             return 0
 
-        paths = transcribe.write_outputs(data, os.path.join(work, "out"), work)
+        reviewed, _ = drug_names.annotate(data)
+        paths = transcribe.write_outputs(reviewed, os.path.join(work, "out"), work, review_note=drug_names.HEADER)
         if stop != "complete":
             covered = data["segments"][-1]["start"]
             caption = (f"تفريغ المحاضرة — الجزء الأول لحد {stamp(covered)} — "

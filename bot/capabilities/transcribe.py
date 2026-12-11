@@ -218,7 +218,7 @@ def lecture(src, work, cf, acc, limit=0, deadline=None):
             "stop": stop, "neurons": round(neurons, 1), "stray": stray, "segments": segments}
 
 
-def write_outputs(data, out_dir, work, title="تفريغ المحاضرة"):
+def write_outputs(data, out_dir, work, title="تفريغ المحاضرة", review_note=""):
     """One transcript, three views of it: json for the next step, markdown for
     reading, pdf for him. Nothing here re-reads the audio."""
     os.makedirs(out_dir, exist_ok=True)
@@ -239,6 +239,8 @@ def write_outputs(data, out_dir, work, title="تفريغ المحاضرة"):
                 f"{len(segments)} مقطع. {why}")
     else:
         note = f"مدة المحاضرة {stamp(data['duration'])} — {len(segments)} مقطع"
+    if review_note:
+        note += " | " + review_note
     build_pdf(segments, pdf_path, work, title, note)
     print("pdf bytes", os.path.getsize(pdf_path), flush=True)
     return {"json": os.path.join(out_dir, "transcript.json"),

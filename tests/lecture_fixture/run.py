@@ -56,6 +56,8 @@ class Recorder:
 
     def send_text(self, chat_id, text, reply_to=None):
         self.record('sendMessage', text=text)
+        if 'خريطة للمذاكرة' in text:
+            (OUTPUT / 'summary.txt').write_text(text + '\n', encoding='utf-8')
 
 
 def main():

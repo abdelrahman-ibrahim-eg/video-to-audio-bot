@@ -275,7 +275,7 @@ def main():
             self.sent.append(("document", a[1]))
 
     saved = (L.Bot.from_env, L._info, L._to_audio, L._capacity,
-             L.transcribe.lecture, L.transcribe.write_outputs, L.summarize.summarize)
+             L.transcribe.lecture, L.transcribe.write_outputs, L._deliver_summary)
     L.Bot.from_env = staticmethod(lambda: RunBot())
     L._info = lambda path: {"media": True, "audio": True, "duration": 5160.0}
     L._to_audio = lambda s, o, d: (open(o, "w").close() or 5160.0)
@@ -283,16 +283,15 @@ def main():
     L.transcribe.lecture = lambda src, work, cf, acc, **k: {
         "duration": 5160.0, "partial": True, "stop": "quota", "neurons": 1904.1,
         "segments": [{"start": 0.0, "text": "جملة"}, {"start": 3600.0, "text": "جملة"}]}
-    L.transcribe.write_outputs = lambda data, out, w, title=None: {"pdf": os.path.join(w, "t.pdf")}
-    L.summarize.summarize = lambda data, cf, acc: {"text": "", "neurons": 0, "chunks": 0,
-                                                   "partial": True}
+    L.transcribe.write_outputs = lambda data, out, w, title=None, **kwargs: {"pdf": os.path.join(w, "t.pdf")}
+    L._deliver_summary = lambda *args, **kwargs: None
     try:
         with redirect_stdout(buf):
             code = L.run({"chat_id": "1", "message_id": 2, "file_id": "F", "file_size": 10,
                           "file_name": "محاضرة.mp4"})
     finally:
         (L.Bot.from_env, L._info, L._to_audio, L._capacity,
-         L.transcribe.lecture, L.transcribe.write_outputs, L.summarize.summarize) = saved
+         L.transcribe.lecture, L.transcribe.write_outputs, L._deliver_summary) = saved
         os.environ.pop("ALLOWANCE_LOG", None)
     entries = allowance.load(log)
     if not entries or abs(entries[-1]["neurons"] - 1904.1) > 0.01 or entries[-1]["note"] != "quota":
@@ -339,21 +338,12 @@ def main():
     if once.count("علاج:") != 1:
         failures.append("an identical bullet survived")
 
-    # A summary that failed still spent neurons, and the gate reads that log.
-    log = os.path.join(tempfile.mkdtemp(), "allowance.json")
-    os.environ["ALLOWANCE_LOG"] = log
-    original = summarize.summarize
-    summarize.summarize = lambda data, cf, acc: {"text": "", "neurons": 77.0,
-                                                 "chunks": 0, "partial": True}
-    try:
-        with redirect_stdout(buf):
-            lec._deliver_summary(FakeBot(), 1, None, {"segments": [], "partial": True}, "", "", "/tmp")
-    finally:
-        summarize.summarize = original
-        os.environ.pop("ALLOWANCE_LOG", None)
-    entries = allowance.load(log)
-    if not entries or abs(entries[-1]["neurons"] - 77) > 0.01:
-        failures.append("a failed summary did not write down what it spent")
+    # Live summaries use a local study index; no model call or summary spend.
+    bot = FakeBot()
+    with redirect_stdout(buf):
+        lec._deliver_summary(bot, 1, None, {"segments": [{"start": 12, "text": "وظائف الكلى"}]}, "", "", "/tmp", mode="summary")
+    if not bot.sent or "00:12" not in bot.sent[-1][1]:
+        failures.append("the study index lost the source timestamp")
 
     logged = buf.getvalue()
     for leak in ("1000000001", "999999", "SECRETFILEID"):

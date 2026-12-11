@@ -1,5 +1,5 @@
 /** Owner-only Telegram front door. Menus and selections need no extra storage. */
-const MODES = [['pdf', 'تفريغ في ملف'], ['summary', 'تلخيص مكتوب'], ['spoken', 'تلخيص صوتي'], ['audio', 'أوديو بس']];
+const MODES = [['pdf', 'تفريغ PDF'], ['summary', 'تلخيص مكتوب'], ['spoken', 'تلخيص صوتي'], ['audio', 'أوديو بس']];
 // A new capability gets a registry row and a matching job implementation.
 // Keep callbacks short ASCII identifiers and at most 2 buttons per row.
 if (MODES.length > 100 || MODES.some(([id]) => !/^[a-z][a-z0-9_]{0,23}$/.test(id))) {
