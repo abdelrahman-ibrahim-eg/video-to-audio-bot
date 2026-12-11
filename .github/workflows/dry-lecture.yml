@@ -1,33 +1,39 @@
-name: Synthetic lecture dry run
+name: Workers AI auth diagnostic
 on: workflow_dispatch
-permissions:
-  contents: read
+permissions: {}
 jobs:
-  dry-lecture:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install tools
-        run: |
-          set -euo pipefail
-          python -m pip install --quiet imageio-ffmpeg reportlab arabic-reshaper python-bidi edge-tts
-          mkdir -p "$RUNNER_TEMP/bin"
-          ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/bin/ffmpeg"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Run production lecture code with a synthetic fixture and recorder
+      - name: Check both token types and Workers AI authentication
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-        run: python tests/lecture_fixture/run.py
-      - name: Keep synthetic output only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: synthetic-lecture-results
-          path: ${{ runner.temp }}/synthetic-lecture-results/
-          if-no-files-found: warn
-          retention-days: 1
+        shell: python
+        run: |
+          import json, os, re, urllib.request, urllib.error
+          token = os.environ['CF_API_TOKEN']
+          account = os.environ['CF_ACCOUNT_ID']
+          if not token or not re.fullmatch('[0-9a-fA-F]{32}', account):
+              raise SystemExit('Credential missing or account ID malformed')
+          print('Account matches expected bot account:', account == '35ee538b7024939fa955c1b3b34bc3c4')
+          print('Token format:', 'user' if token.startswith('cfut_') else 'account' if token.startswith('cfat_') else 'unclassified')
+          approved_messages = {'Authentication error', 'Invalid API Token', 'Permission denied', 'Unauthorized', 'Account not found', 'Invalid account ID', 'Invalid request headers', 'Invalid format for Authorization header', 'Invalid request body'}
+          for label, path, body in (
+              ('user token verify', '/user/tokens/verify', None),
+              ('account token verify', f'/accounts/{account}/tokens/verify', None),
+              ('Workers AI Whisper', f'/accounts/{account}/ai/run/@cf/openai/whisper-large-v3-turbo', b'{}'),
+          ):
+              req = urllib.request.Request('https://api.cloudflare.com/client/v4'+path, data=body,
+                  headers={'Authorization':'Bearer '+token, 'Content-Type':'application/json'})
+              try:
+                  with urllib.request.urlopen(req, timeout=25) as res:
+                      print(label, res.status, 'success')
+              except urllib.error.HTTPError as err:
+                  try:
+                      errors = json.load(err).get('errors', [])
+                  except Exception:
+                      errors = []
+                  safe = [(e.get('code'), e.get('message') if e.get('message') in approved_messages else '(unrecognized text not logged)') for e in errors if isinstance(e.get('code'), int)]
+                  print(label, err.code, safe)
