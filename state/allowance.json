@@ -2,40 +2,22 @@
  "note": "What each lecture run spent, in neurons, and when. Written by the bot, read by the gate that decides whether the next lecture fits in the free allowance. Counts and times only.",
  "entries": [
   {
-   "at": "2026-12-08T16:00:00Z",
-   "neurons": 4228.4,
-   "minutes": 0,
-   "note": "measured by Cloudflare analytics, hour 15:00Z"
-  },
-  {
-   "at": "2026-12-08T17:00:00Z",
-   "neurons": 4939.6,
-   "minutes": 0,
-   "note": "measured by Cloudflare analytics, hour 16:00Z"
-  },
-  {
-   "at": "2026-12-09T01:00:00Z",
-   "neurons": 1904.1,
-   "minutes": 0,
-   "note": "measured by Cloudflare analytics, hour 00:00Z, the run that stopped at window 10"
-  },
-  {
-   "at": "2026-12-09T17:16:23Z",
-   "neurons": 290.0,
-   "minutes": 0,
-   "note": "summariser model tests, measured per call"
-  },
-  {
-   "at": "2026-12-09T17:18:18Z",
-   "neurons": 400.0,
-   "minutes": 0,
-   "note": "summary tests: two-chunk merge and plain text"
-  },
-  {
    "at": "2026-12-10T09:25:00Z",
    "neurons": 225.3,
-   "minutes": 0,
+   "minutes": 0.0,
    "note": "summary proof run on a 12,000-character Arabic text, measured per call"
+  },
+  {
+   "at": "2026-12-12T09:15:23Z",
+   "neurons": 0.8,
+   "minutes": 0.0,
+   "note": "capacity probe"
+  },
+  {
+   "at": "2026-12-12T09:15:44Z",
+   "neurons": 186.5,
+   "minutes": 4.0,
+   "note": "complete"
   }
  ]
 }
