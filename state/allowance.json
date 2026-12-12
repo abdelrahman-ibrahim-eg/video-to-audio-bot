@@ -10,13 +10,13 @@
   {
    "at": "2026-12-11T15:44:07Z",
    "neurons": 222.3,
-   "minutes": 4,
+   "minutes": 4.0,
    "note": "synthetic fixture 48816624063, measured audio, summary and probe"
   },
   {
    "at": "2026-12-11T15:47:18Z",
    "neurons": 121.6,
-   "minutes": 2,
+   "minutes": 2.0,
    "note": "synthetic fixture 48817300510, measured audio, summary and probe"
   },
   {
@@ -27,6 +27,18 @@
   },
   {
    "at": "2026-12-12T09:15:44Z",
+   "neurons": 186.5,
+   "minutes": 4.0,
+   "note": "complete"
+  },
+  {
+   "at": "2026-12-12T09:19:56Z",
+   "neurons": 0.8,
+   "minutes": 0.0,
+   "note": "capacity probe"
+  },
+  {
+   "at": "2026-12-12T09:20:12Z",
    "neurons": 186.5,
    "minutes": 4.0,
    "note": "complete"
