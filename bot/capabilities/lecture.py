@@ -136,7 +136,8 @@ def _capacity(cf, acc, work):
     try:
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
                         "-i", "anullsrc=r=16000:cl=mono", "-t", "1", "-b:a", "32k", clip], check=True)
-        tr._transcribe(clip, cf, acc)
+        response = tr._transcribe(clip, cf, acc, use_hints=False)
+        allowance.record((response.get("usage") or {}).get("neurons"), note="capacity probe")
         return True
     except urllib.error.HTTPError as e:
         body = e.read()[:300].decode("utf-8", "replace")

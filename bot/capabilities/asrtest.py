@@ -51,6 +51,8 @@ def run(payload):
         return 1
 
     res = data.get("result") or {}
+    from bot import allowance
+    allowance.record((res.get("usage") or {}).get("neurons"), note="speech diagnostic")
     # This log is public. What matters here is whether words came back and how
     # many, never the words themselves: they are his lecture.
     text = res.get("text") or ""

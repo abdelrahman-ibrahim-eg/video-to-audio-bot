@@ -120,9 +120,24 @@ def _time_up(deadline):
     return deadline is not None and time.time() > deadline
 
 
-def _transcribe(clip, cf, acc):
+# Spelling context, not transcription content. Keep this list short enough for
+# Whisper's initial context; never treat a prompted name as independently verified.
+NAME_HINTS = (
+    "Metformin, Gliclazide, Glimepiride, Glibenclamide, Sitagliptin, Vildagliptin, "
+    "Linagliptin, Saxagliptin, Empagliflozin, Dapagliflozin, Canagliflozin, Pioglitazone, "
+    "Insulin, Amlodipine, Atorvastatin, Rosuvastatin, Simvastatin, Omeprazole, "
+    "Pantoprazole, Esomeprazole, Captopril, Enalapril, Lisinopril, Losartan, Valsartan, "
+    "Bisoprolol, Furosemide, Hydrochlorothiazide, Spironolactone, Amoxicillin"
+)
+
+
+def _transcribe(clip, cf, acc, *, use_hints=True):
     audio = base64.b64encode(open(clip, "rb").read()).decode()
-    body = json.dumps({"audio": audio}).encode()
+    options = {"audio": audio}
+    if use_hints:
+        options.update(language="ar", condition_on_previous_text=False,
+                       prompt="محاضرة صيدلة بالمصري. تهجئة أسماء أدوية محتملة: " + NAME_HINTS)
+    body = json.dumps(options).encode()
     req = urllib.request.Request(
         f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{MODEL}",
         data=body, headers={"Authorization": f"Bearer {cf}", "Content-Type": "application/json"})
@@ -258,5 +273,7 @@ def run(payload):
     src = bot.download_file("", work, chat_id=int(payload["chat_id"]), message_id=int(payload["message_id"]))
     print("downloaded", os.path.getsize(src), "bytes", flush=True)
     data = lecture(src, work, cf, acc, limit)
+    from bot import allowance
+    allowance.record(data.get("neurons"), note="transcription probe")
     write_outputs(data, os.path.join(os.environ.get("GITHUB_WORKSPACE", work), "out"), work)
     return 0

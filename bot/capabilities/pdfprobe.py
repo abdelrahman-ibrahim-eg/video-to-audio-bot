@@ -116,6 +116,8 @@ def run(payload):
                     "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k", clip], check=True)
 
     res = _transcribe(clip, cf, acc)
+    from bot import allowance
+    allowance.record((res.get("usage") or {}).get("neurons"), note="speech diagnostic")
     print("asr ok:", bool(res.get("text")), "lang", (res.get("transcription_info") or {}).get("language"),
           "segments", len(res.get("segments") or []), flush=True)
 
