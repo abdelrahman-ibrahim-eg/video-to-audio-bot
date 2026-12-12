@@ -58,7 +58,7 @@ def original_and_prefix(text):
 def review(text):
     """Keep the source, add Latin only for known, unambiguous aliases.
 
-    Fuzzy scoring only offers review hints, never replaces a name. A
+    Fuzzy matching only flags names for review, never suggests a replacement. A
     fully unrelated unknown name is not always detectable without human review.
     """
     idx = index()
@@ -77,27 +77,16 @@ def review(text):
                 status='reference' if len(exact)==1 else 'review'
                 m=(count,b,original,next(iter(exact)) if status=='reference' else None,status)
                 break
-            if count == 2 and any(norm(w) in idx for w in original.split()): continue
-            contextual = count == 1 and bool(re.search(r'(?:استمرار|استخدام|اسم الدوا)\s*$', text[:a]))
-            if len(norm(body)) < 6:
-                if contextual and len(norm(body)) >= 5:
-                    m=(count,b,original,None,'review')
+            candidate = norm(body)
+            # Ordinary words and fragments must not produce warnings. Require
+            # both a drug-class ending and similarity to a reference name.
+            if not druglike(candidate) or len(candidate) < 7:
                 continue
-            scores = {}
-            for alias, names in idx.items():
-                ratio = SequenceMatcher(None, norm(body), alias, autojunk=False).ratio()
-                for name in names:
-                    scores[name] = max(scores.get(name, 0), ratio)
-            ranked = sorted(((score, name) for name, score in scores.items()), reverse=True)
-            best, candidate = ranked[0]
-            gap = best - ranked[1][0]
-            # A fuzzy suggestion is not a correction. Don't show a suggested name
-            # if the nearest two options are close or the fragment is too short.
-            if best >= .75 and gap >= .15 and len(norm(body)) >= 7:
-                m=(count,b,original,candidate,'suggestion')
+            if count == 2 and (min(map(len, original.split())) < 3 or any(norm(w) in idx for w in original.split())):
+                continue
+            if any(SequenceMatcher(None, candidate, alias, autojunk=False).ratio() >= .68 for alias in idx):
+                m = (count, b, original, None, 'review')
                 break
-            if count == 1 and (druglike(near) or best >= .64 or contextual):
-                m=(count,b,original,None,'review')
         if not m:
             i+=1; continue
         count,b,original,name,status=m
@@ -106,8 +95,6 @@ def review(text):
             status='already_latin'
         elif status=='reference':
             replacement=f'{original} ({name})'
-        elif status=='suggestion':
-            replacement=f'{original} [ممكن يكون {name}، راجع التسجيل]'
         else:
             replacement=f'{original} {FLAG}'
         out.extend((text[cursor:a],replacement)); cursor=b
@@ -152,9 +139,7 @@ def study_index(data, records):
         if key in seen:
             continue
         seen.add(key)
-        if status == 'suggestion':
-            label = f'ممكن يكون {guess}، راجع التسجيل'
-        elif status == 'review':
+        if status == 'review':
             label = 'الاسم محتاج مراجعة'
         else:
             label = f'تهجئة القايمة: {guess}'

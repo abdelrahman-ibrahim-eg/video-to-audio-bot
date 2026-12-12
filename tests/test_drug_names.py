@@ -8,10 +8,10 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual([r['status'] for r in rows], ['reference','reference','already_latin'])
 
     def test_uncertain_original_survives(self):
-        msg, rows = review('مدفور منف أو أباجليفلوزين.')
-        self.assertIn('مدفور منف [ممكن يكون Metformin، راجع التسجيل]', msg)
-        self.assertIn('أباجليفلوزين [الاسم محتاج مراجعة]', msg)
-        self.assertEqual([r['status'] for r in rows], ['suggestion','review'])
+        msg, rows = review('بالإنجليزي، الإنجليزي، الإنجليزية، إنجليزي، استخدام مدفور أو أباجليفلوزين.')
+        self.assertIn('استخدام مدفور أو أباجليفلوزين [الاسم محتاج مراجعة]', msg)
+        self.assertEqual([r['heard'] for r in rows], ['أباجليفلوزين'])
+        self.assertIsNone(rows[0]['reference'])
 
     def test_review_index_does_not_repeat_bad_dose(self):
         s = {'start': 30, 'text': 'الجرعة 5 ملليجرام مع الأكل'}
