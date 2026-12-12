@@ -1,5 +1,5 @@
 import unittest
-from bot.capabilities.drug_names import review, study_index
+from bot.capabilities.drug_names import HEADER, review, study_index
 
 class ReviewTest(unittest.TestCase):
     def test_alias_and_negation_preserved(self):
@@ -18,3 +18,7 @@ class ReviewTest(unittest.TestCase):
         text = study_index({'segments':[s]}, [])
         self.assertNotIn('5 ملليجرام',text)
         self.assertIn('00:30', text)
+
+    def test_caveat_even_when_no_flags(self):
+        for rows in ([], [{'heard': 'أباجليفلوزين', 'reference': None, 'status': 'review', 'start': 1}]):
+            self.assertEqual(study_index({'segments': []}, rows).splitlines().count(HEADER), 1)

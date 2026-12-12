@@ -26,7 +26,7 @@ WORD = r'[A-Za-z\u0621-\u063a\u0641-\u064a]+'
 TOKENS = re.compile(WORD)
 TABLE = str.maketrans('أإآىيگڤپ', 'اااييكفب')
 FLAG = '[الاسم محتاج مراجعة]'
-HEADER = 'أسماء الأدوية اتقارنت بقايمة مرجعية محدودة. راجع الأسماء مع التسجيل؛ ده مش مرجع للجرعات.'
+HEADER = 'أسامي الأدوية ممكن تطلع بالعربي أو تقع من التفريغ، واللي بنشك فيه بنعلّمه للمراجعة من غير تخمين.'
 
 
 def norm(s):
@@ -125,13 +125,13 @@ TOPICS = (
 
 def study_index(data, records):
     from bot.arabic_pdf import stamp
-    lines = ['خريطة للمذاكرة من التسجيل. الجرعات وتعليمات الوقف مش منقولة هنا؛ اسمع الجزء الأصلي وراجع مرجع الدوا.']
+    lines = ['خريطة للمذاكرة من التسجيل. الجرعات وتعليمات الوقف مش منقولة هنا؛ اسمع الجزء الأصلي وراجع مرجع الدوا.', HEADER]
     for label, pattern in TOPICS:
         match = next((s for s in data.get('segments', []) if re.search(pattern, s['text'])), None)
         if match:
             lines.append(f'• {label}: {stamp(match["start"])}')
     if records:
-        lines += ['', HEADER]
+        lines.append('')
     seen = set()
     for record in records:
         heard, guess, status = record['heard'], record['reference'], record['status']
