@@ -1,7 +1,11 @@
 name: Synthetic lecture dry run
 on: workflow_dispatch
 permissions:
-  contents: read
+  contents: write
+concurrency:
+  group: capabilities
+  cancel-in-progress: false
+  queue: max
 jobs:
   dry-lecture:
     runs-on: ubuntu-latest
@@ -18,11 +22,27 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/bin/ffmpeg"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Stage the canonical numeric allowance ledger
+        run: |
+          git fetch origin main
+          git worktree add --detach "$RUNNER_TEMP/ledger-main" origin/main
       - name: Run production lecture code with a synthetic fixture and recorder
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          SYNTHETIC_LEDGER: ${{ runner.temp }}/ledger-main/state/allowance.json
         run: python tests/lecture_fixture/run.py
+      - name: Save measured allowance on main
+        if: always()
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ledger-main"
+          if [ ! -d "$dir" ]; then exit 0; fi
+          cd "$dir"
+          git add state/allowance.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=video-to-audio-bot -c user.email=actions@users.noreply.github.com commit -m 'allowance: record measured synthetic run'
+          git push origin HEAD:main
       - name: Keep synthetic output only
         if: always()
         uses: actions/upload-artifact@v4

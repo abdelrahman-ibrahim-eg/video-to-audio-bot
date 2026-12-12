@@ -258,5 +258,7 @@ def run(payload):
     src = bot.download_file("", work, chat_id=int(payload["chat_id"]), message_id=int(payload["message_id"]))
     print("downloaded", os.path.getsize(src), "bytes", flush=True)
     data = lecture(src, work, cf, acc, limit)
+    from bot import allowance
+    allowance.record(data.get("neurons"), note="transcription probe")
     write_outputs(data, os.path.join(os.environ.get("GITHUB_WORKSPACE", work), "out"), work)
     return 0

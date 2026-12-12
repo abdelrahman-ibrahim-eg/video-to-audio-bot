@@ -67,6 +67,7 @@ def main():
     recorder = Recorder()
     asr, summary = [], {}
     original_asr = lecture.transcribe._transcribe
+    original_lecture = lecture.transcribe.lecture
     original_call = lecture.summarize._call
     original_summary = lecture.summarize.summarize
 
@@ -79,6 +80,11 @@ def main():
             row['http_status'] = error.code
             raise
         row['neurons'] = (result.get('usage') or {}).get('neurons')
+        return result
+
+    def measured_lecture(*args, **kwargs):
+        result = original_lecture(*args, **kwargs)
+        write_json('whisper-raw.json', result)
         return result
 
     def measured_call(*args, **kwargs):
@@ -97,7 +103,9 @@ def main():
 
     with tempfile.TemporaryDirectory(dir=BASE) as temp:
         ledger = Path(temp) / 'allowance.json'
-        shutil.copyfile(REPO / 'state/allowance.json', ledger)
+        ledger = Path(os.environ.get('SYNTHETIC_LEDGER') or ledger)
+        if not ledger.exists():
+            shutil.copyfile(REPO / 'state/allowance.json', ledger)
         with patch.dict(os.environ, {'RUNNER_TEMP': temp, 'ALLOWANCE_LOG': str(ledger)}):
             prior_spend = allowance.spent(allowance.load())
             # No raw production logging reaches the public Actions logs. The
@@ -106,13 +114,13 @@ def main():
             with redirect_stdout(stdout), redirect_stderr(io.StringIO()), \
                     patch.object(lecture.Bot, 'from_env', return_value=recorder), \
                     patch.object(lecture.transcribe, '_transcribe', measured_asr), \
+                    patch.object(lecture.transcribe, 'lecture', measured_lecture), \
                     patch.object(lecture.summarize, '_call', measured_call), \
                     patch.object(lecture.summarize, 'summarize', measured_summary):
                 code = lecture.run({'chat_id': '1', 'file_name': 'محاضرة تجريبية.mp3',
                                     'file_size': FIXTURE.stat().st_size})
             after_spend = allowance.spent(allowance.load())
-        capacity_cost = sum((row.get('neurons') or 0) for row in asr if row['step'] == 'capacity ping')
-        # Allowance.record excludes the probe; report it separately and account for it here.
+
         protocol_ok = 'transcript sent complete' in stdout.getvalue() and (OUTPUT / 'summary.txt').is_file() \
             and (OUTPUT / 'spoken-summary.ogg').is_file() and not summary.get('partial')
         stages = re.findall(r'(?m)^(?:voice attempt failed: \S+ \w+|spoken version failed: \w+|ERROR: [A-Za-z]+)', stdout.getvalue())
@@ -120,7 +128,7 @@ def main():
                               'summary': summary, 'safe_diagnostics': stages,
                               'prior_rolling_ledger_neurons': prior_spend,
                               'after_rolling_ledger_neurons': after_spend,
-                              'estimated_neurons_left_including_probe': round(10000 - after_spend - capacity_cost, 1),
+                              'estimated_neurons_left_including_probe': round(10000 - after_spend, 1),
                               'capacity_probe_cost_reported': all(row.get('neurons') is not None for row in asr if row['step'] == 'capacity ping')})
     print(f'Synthetic workflow: {len(recorder.calls)} simulated calls, four deliverables complete: {protocol_ok}')
     return 0 if code == 0 and protocol_ok else 1

@@ -8,6 +8,18 @@
    "note": "summary proof run on a 12,000-character Arabic text, measured per call"
   },
   {
+   "at": "2026-12-11T15:44:07Z",
+   "neurons": 222.3,
+   "minutes": 4,
+   "note": "synthetic fixture 48816624063, measured audio, summary and probe"
+  },
+  {
+   "at": "2026-12-11T15:47:18Z",
+   "neurons": 121.6,
+   "minutes": 2,
+   "note": "synthetic fixture 48817300510, measured audio, summary and probe"
+  },
+  {
    "at": "2026-12-12T09:15:23Z",
    "neurons": 0.8,
    "minutes": 0.0,
